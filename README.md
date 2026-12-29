@@ -2,7 +2,7 @@
 
 A first-person chess battle in the browser, written in [Blood](https://github.com/anomalyco/blood).
 
-**Play it: https://promotion-chess.netlify.app**
+**Play it: https://hyun-kim.com/promotion-chess/**
 
 ![Starting as a pawn](docs/start-as-a-pawn.png)
 
