@@ -8,7 +8,9 @@ pub const MEN: u64 = 12
 /// Kills needed to leave each rank. The last one is what a king needs to win.
 pub const NEEDS: [u32; 6] = [1, 1, 2, 2, 2, 3]
 pub const HP: [u32; 6] = [1, 1, 1, 2, 2, 3]
-pub const WIND: [f32; 6] = [0.05, 0.10, 0.10, 0.26, 0.10, 0.16]
+/// The wind-up nobody can go below, and what a bot holds instead, so that a person has time to see a blow coming.
+pub const WIND: [f32; 6] = [0.12, 0.12, 0.18, 0.28, 0.16, 0.20]
+pub const TELL: [f32; 6] = [0.46, 0.26, 0.46, 0.52, 0.46, 0.48]
 pub const LAST: [f32; 6] = [0.17, 0.60, 0.20, 0.56, 0.24, 0.24]
 pub const FAR: [f32; 6] = [2.5, 10.0, 9.6, 14.4, 12.0, 1.3]
 pub const WIDE: [f32; 6] = [1.55, 3.0, 1.35, 1.6, 1.55, 2.9]
@@ -21,6 +23,23 @@ pub const FREE: u32 = 0
 pub const WINDUP: u32 = 1
 pub const STRIKE: u32 = 2
 pub const REST: u32 = 3
+pub const ROLL: u32 = 4
+pub const GUARD: u32 = 5
+pub const OPEN: u32 = 6
+pub const STUN: u32 = 7
+
+/// A roll: how long, which part of it nothing can touch, how far by rank, and the wait before the next.
+pub const ROLL_T: f32 = 0.46
+pub const ROLL_IN: f32 = 0.02
+pub const ROLL_OUT: f32 = 0.34
+pub const ROLL_FAR: [f32; 6] = [4.4, 4.4, 4.2, 3.6, 4.4, 3.4]
+pub const ROLL_COOL: [f32; 6] = [0.9, 0.9, 0.9, 1.1, 0.9, 1.3]
+/// A parry: the moment that catches a blow, the opening left by a miss, and how long a caught attacker reels.
+pub const GUARD_T: f32 = 0.26
+pub const OPEN_T: f32 = 0.46
+pub const STUN_T: [f32; 6] = [1.25, 1.25, 1.25, 1.25, 1.25, 1.0]
+/// No blow on its way.
+pub const NEVER: f32 = 99.0
 
 @derive(Copy)
 pub struct Man {
@@ -47,10 +66,18 @@ pub struct Man {
     hurt: f32 = 0.0
     hit: u32 = 0
     walk: f32 = 0.0
+    rdir: V3 = V3 {}
+    rcool: f32 = 0.0
+    gcool: f32 = 0.0
+    dodged: bool = false
+    /// Which blow this is, counted over the match.
+    blow: u32 = 0
     // What this man wants to do. The player's hands or a bot's head fill these in.
     want: V3 = V3 {}
     fire: bool = false
     hop: bool = false
+    roll: bool = false
+    guard: bool = false
     // Bot only.
     foe: u64 = 0
     think: f32 = 0.0
@@ -58,6 +85,12 @@ pub struct Man {
     skill: f32 = 0.5
     dodge: f32 = 0.0
     wind_x: f32 = 0.0
+    seen: u32 = 0
+    notice: f32 = 0.0
+    plan: u32 = 0
+    lead: f32 = 0.0
+    wary: f32 = 0.0
+    burned: bool = false
 }
 
 @derive(Copy)
@@ -98,6 +131,32 @@ pub struct G {
     roll: f32 = 0.0
     bob: f32 = 0.0
     press: f32 = 0.0
+    press_roll: f32 = 0.0
+    press_guard: f32 = 0.0
+    blows: u32 = 0
+    parries: u32 = 0
+    dodges: u32 = 0
+    /// The announcer's call: which one, how long it has been up, and the words under it.
+    call: u32 = 99
+    call_t: f32 = 0.0
+    // Seconds it stays up. The page sets it to fit the line.
+    call_long: f32 = 2.4
+    // When the line's last beat lands.
+    call_hit: f32 = 1.2
+    /// A new king still to be called out, or MEN.
+    crowned: u64 = 12
+    call_king: u64 = 12
+    call_under: str = ""
+    call_new: bool = false
+    // The words' plate, as shares of the screen: half its straight width, half its height, its middle from the top.
+    plate_w: f32 = 0.0
+    plate_h: f32 = 0.0
+    plate_y: f32 = 0.0
+    /// What the player should have done about the blow that got through.
+    why: str = ""
+    /// A quieter camera, and a little help with aim for thumbs.
+    calm: bool = false
+    assist: bool = false
     held: bool = false
     mx: f32 = 0.0
     my: f32 = 0.0
@@ -115,6 +174,14 @@ pub const NAMES: [str; 12] = ["You", "Elo Vera", "Zugzwang", "pawn_shop", "Knigh
 pub const RANKS: [str; 6] = ["Pawn", "Knight", "Bishop", "Rook", "Queen", "King"]
 pub const LOW: [str; 6] = ["pawn", "knight", "bishop", "rook", "queen", "king"]
 pub const VERBS: [str; 6] = ["Stab", "Leap where you look", "Slash along a diagonal", "Charge in a straight line", "Dash in any of eight directions", "Sweep all around you"]
+
+/// What the announcer says is in lines.json, and the page picks from it. Here is only when, and what goes under it.
+pub const NO_CALL: u32 = 99
+/// Calls 0 to 5 are the ranks, 6 is a fall, 7 a win.
+pub const CALL_FALL: u32 = 6
+pub const CALL_WIN: u32 = 7
+/// Somebody else took the crown. It waits for the player's own calls.
+pub const CALL_KING: u32 = 8
 
 /// Stone cover, by square. It breaks and grows back.
 const COVER: [i32; 28] = [-5, -3, -4, -3, 4, -4, 4, -3, -4, 4, -4, 3, 4, 3, 5, 3, -1, -2, 1, 1, 0, -6, -6, 0, 6, 0, -1, 2]
@@ -147,10 +214,37 @@ pub fn G.start(mut g: G) {
     g.over = 0.0
     g.slow = 1.0
     g.feed = ""
+    g.why = ""
+    g.parries = 0
+    g.dodges = 0
+    g.press = 0.0
+    g.press_roll = 0.0
+    g.press_guard = 0.0
+    g.held = false
     g.dirty = true
     g.eye_h = EYE[0]
-    g.say("Pawn", "Every kill counts. ${NEEDS[0]} makes you a knight.")
+    g.say("", "")
+    g.crowned = MEN
+    g.call = NO_CALL
+    g.announce(0, "Every kill counts. ${NEEDS[0]} makes you a knight.")
 }
+
+/// The announcer speaks, about the player only. A new call takes the place of the last.
+pub fn G.announce(mut g: G, call: u32, under: str) {
+    // A king's call cut short comes back when this one is done.
+    if g.call == CALL_KING && call != CALL_KING && g.call_t < 1.4 { g.crowned = g.call_king }
+    g.call = call
+    g.call_t = 0.0
+    g.call_hit = 1.2
+    g.call_under = under.clone()
+    g.call_new = true
+    g.plate_w = 0.0
+    g.call_long = 2.4
+    g.shout_t = 0.0
+}
+
+/// Is a call up that other words should not cover?
+pub fn G.calling(g: G) -> bool { g.call != NO_CALL && g.call_t < g.call_long - 0.4 }
 
 pub fn G.say(mut g: G, a: str, b: str) {
     g.shout = a.clone()
@@ -209,7 +303,7 @@ pub fn G.smash(mut g: G, k: u64, push: V3) {
     if b.up < 0.4 { return }
     g.blocks[k].up = 0.0
     g.blocks[k].gone = 14.0
-    for n in 0..12u32 {
+    for n in 0..18u32 {
         if g.shards.len() > 230 { break }
         let q = v3(rnd(mut g) * 0.9, rnd(mut g) * 1.1, rnd(mut g) * 0.9)
         g.shards.push(Shard { mesh: RUBBLE + n % 4, mat: 2.0, p: b.c.add(q).add(v3(0.0, 1.0, 0.0)), v: q.scale(2.4).add(push.scale(0.3 + 0.7 * next_rand(mut g.rnd))).add(v3(0.0, 2.6, 0.0)), ax: v3(rnd(mut g), rnd(mut g), rnd(mut g)).unit(), an: rnd(mut g) * 3.0, spin: 3.0 + 6.0 * next_rand(mut g.rnd), life: 3.2 + 1.6 * next_rand(mut g.rnd), heat: 0.0, size: 0.55 + 0.6 * next_rand(mut g.rnd), seed: next_rand(mut g.rnd), rest: 0.3 })
@@ -224,8 +318,10 @@ pub fn G.strike(mut g: G, i: u64, j: u64, dir: V3) {
     let t = g.men[j]
     if !t.live || t.safe > 0.0 || g.mode == 2 { return }
     let push = dir.scale(7.5)
-    if t.hp > 1 {
-        g.men[j].hp -= 1
+    // A blow on someone who is reeling counts double.
+    let dmg: u32 = if t.st == STUN { 2 } else { 1 }
+    if t.hp > dmg {
+        g.men[j].hp -= dmg
         g.men[j].hurt = 1.0
         g.men[j].safe = if t.kind == KING { 0.7 } else { 0.55 }
         g.men[j].v = push
@@ -257,7 +353,7 @@ pub fn G.strike(mut g: G, i: u64, j: u64, dir: V3) {
     g.dirty = true
     if was == KING {
         g.sound(S_BELL, g.eye, 0.7, 0.7)
-        g.say("${NAMES[j]} lost the crown", if i == 0 { "You brought the king down." } else { "${NAMES[i]} brought the king down." })
+        if !g.calling() { g.say("${NAMES[j]} lost the crown", if i == 0 { "You brought the king down." } else { "${NAMES[i]} brought the king down." }) }
     }
     if i == 0 {
         g.freeze = 0.075
@@ -274,8 +370,8 @@ pub fn G.strike(mut g: G, i: u64, j: u64, dir: V3) {
         g.red = 1.0
         g.shake = 1.0
         g.slow = 0.35
-        g.say(if was == PAWN { "Pawn again" } else { "Back to pawn" }, if was == PAWN { "${NAMES[i]} got you." } else { "${NAMES[i]} took you down as a ${LOW[was.to_u64()]}. Climb again." })
-        g.shout_t = 3.4
+        g.announce(CALL_FALL, if was == PAWN { "${NAMES[i]} got you. ${g.why}" } else { "${NAMES[i]} took you down as a ${LOW[was.to_u64()]}. ${g.why} Back to pawn." })
+        g.why = ""
     }
     if g.men[i].kind == KING && g.men[i].prog >= NEEDS[5] {
         if g.mode == 0 { g.men[i].kind = PAWN
@@ -290,7 +386,97 @@ pub fn G.strike(mut g: G, i: u64, j: u64, dir: V3) {
         g.sound(S_BELL, g.eye, 1.0, 0.5)
         g.sound(S_SLAM, g.eye, 1.0, 0.7)
         g.say("", "")
+        g.call = NO_CALL
+        if i == 0 { g.announce(CALL_WIN, "") }
     }
+}
+
+/// Which way a man faces, on the floor.
+pub fn facing(yaw: f32) -> V3 { v3(std.f32.sin(yaw), 0.0, -std.f32.cos(yaw)) }
+
+/// Can j, as he stands now, turn i's blow aside? Not a rook's charge, and nothing from behind.
+pub fn blockable(g: G, i: u64, j: u64) -> bool {
+    let (a, t) = (g.men[i], g.men[j])
+    if a.kind == ROOK { return false }
+    let at = if a.st == STRIKE { a.from } else { a.p }
+    let d = v3(at.x - t.p.x, 0.0, at.z - t.p.z)
+    d.length() < 0.5 || d.unit().dot(facing(t.yaw)) > 0.0
+}
+
+/// What j does about i's blow at the moment it lands: 0 takes it, 1 rolls through it, 2 turns it aside.
+fn G.answer(mut g: G, i: u64, j: u64) -> u32 {
+    let t = g.men[j]
+    if t.st == ROLL && t.t >= ROLL_IN && t.t <= ROLL_OUT {
+        if !t.dodged {
+            g.men[j].dodged = true
+            g.sound(S_DODGE, t.p, if j == 0 { 1.0 } else { 0.5 }, 1.0)
+            if j == 0 {
+                g.dodges += 1
+                g.slow = 0.35
+                g.say("", "Dodged")
+                g.shout_t = 0.7
+            }
+        }
+        return 1
+    }
+    if t.st == GUARD {
+        if blockable(g, i, j) {
+            g.parry(i, j)
+            return 2
+        }
+        g.sound(S_CRACK, t.p, 0.8, 0.7)
+        if j == 0 { g.why = if g.men[i].kind == ROOK { "You can't block a rook. Roll." } else { "You can only block what's in front." } }
+    } else {
+        if j == 0 { g.why = if t.st == OPEN { "You blocked too early." } else { "" } }
+    }
+    0
+}
+
+/// Man j turns man i's blow aside: i reels, j may strike back at once.
+fn G.parry(mut g: G, i: u64, j: u64) {
+    let (a, t) = (g.men[i], g.men[j])
+    let away = v3(a.p.x - t.p.x, 0.0, a.p.z - t.p.z)
+    away = if away.length() < 0.1 { facing(t.yaw) } else { away.unit() }
+    g.men[i].st = STUN
+    g.men[i].t = 0.0
+    g.men[i].hit = 0
+    g.men[i].v = away.scale(9.0)
+    g.men[i].cool = 0.3
+    g.men[i].safe = 0.0
+    g.men[i].burned = true
+    g.men[i].wary = STUN_T[a.kind.to_u64()] + 0.8
+    g.men[j].st = FREE
+    g.men[j].t = 0.0
+    g.men[j].cool = 0.0
+    g.men[j].rcool = 0.0
+    g.men[j].gcool = 0.12
+    g.men[j].safe = maxf(t.safe, 0.35)
+    let at = t.p.madd(away, 1.0).add(v3(0.0, EYE[t.kind.to_u64()] * 0.72, 0.0))
+    g.sparks(at, 44, 11.0, true)
+    g.sparks(at, 16, 6.0, false)
+    g.flare(at, 0.6, 0.20, 8.0, 5.6, 2.2)
+    g.dust(a.p, 6, 4.0, 0.6)
+    g.sound(S_PARRY, at, if i == 0 || j == 0 { 1.0 } else { 0.6 }, 1.08 - 0.05 * a.kind.to_f32())
+    if j == 0 {
+        g.parries += 1
+        g.freeze = 0.11
+        g.shake = maxf(g.shake, 0.5)
+        g.kick = 0.8
+        g.flash = 0.08
+        g.say("Blocked", "Hit back now")
+        g.shout_t = 0.95
+    }
+    if i == 0 {
+        g.freeze = 0.08
+        g.shake = 0.95
+        g.say("Blocked", "${NAMES[j]} read you. You're stunned.")
+        g.shout_t = 1.1
+    }
+}
+
+/// One bright point that fades fast.
+pub fn G.flare(mut g: G, p: V3, size: f32, life: f32, r: f32, gr: f32, b: f32) {
+    g.puffs.push(Puff { kind: 1.0, p, v: v3(0.0, 0.0, 0.0), size, grow: -size * 1.5, life, full: life, r, g: gr, b, a: 1.0, spin: 0.0, drag: 0.0 })
 }
 
 /// The living king with the fewest kills to go, or MEN when there is none.
@@ -306,7 +492,7 @@ pub fn G.closest_king(g: G) -> u64 {
 /// Raises a man who has the kills for it.
 fn G.promote(mut g: G, i: u64) {
     let m = g.men[i]
-    if !m.live || m.kind == KING || m.prog < NEEDS[m.kind.to_u64()] || m.st == STRIKE || g.mode == 2 { return }
+    if !m.live || m.kind == KING || m.prog < NEEDS[m.kind.to_u64()] || m.st == STRIKE || m.st == ROLL || g.mode == 2 { return }
     let k = m.kind + 1
     g.men[i].kind = k
     g.men[i].prog = 0
@@ -324,12 +510,11 @@ fn G.promote(mut g: G, i: u64) {
         g.kick = 1.4
         g.freeze = 0.10
         g.shake = 0.7
-        g.say(RANKS[k.to_u64()], if k == KING { "${NEEDS[5]} kills to win. Everyone is hunting you." } else { VERBS[k.to_u64()] })
-        g.shout_t = 2.8
+        g.announce(k, if k == KING { "King. ${NEEDS[5]} kills to win, and they're all coming." } else { "${RANKS[k.to_u64()]}. ${VERBS[k.to_u64()]}." })
     }
     if k == KING {
         g.sound(S_BELL, g.eye, 1.0, 1.0)
-        if i != 0 { g.say("${NAMES[i]} is king", "Hunt them down. ${NEEDS[5]} kills and they win.") }
+        if i != 0 { g.crowned = i }
     }
 }
 
@@ -377,19 +562,73 @@ fn G.begin(mut g: G, i: u64) {
     g.men[i].st = WINDUP
     g.men[i].t = 0.0
     g.men[i].wind = WIND[m.kind.to_u64()] + m.wind_x
+    g.blows += 1
+    g.men[i].blow = g.blows
     if m.kind == ROOK { g.sound(S_CHARGE, m.p, 0.7, 1.2) }
+    // The player hears a blow that is meant for them, from the side it comes from.
+    if i != 0 && blow_on(g, i, 0) < NEVER { g.sound(S_TELL, m.p, 1.6, if m.kind == ROOK { 0.55 } else { 1.0 }) }
+}
+
+/// The way a man's blow goes and where it ends.
+pub fn course(g: G, m: Man) -> (V3, V3) {
+    let k = m.kind.to_u64()
+    let dir = if m.kind == BISHOP || m.kind == ROOK || m.kind == QUEEN { along(m.kind, m.yaw) } else { facing(m.yaw) }
+    let to = if m.kind == KNIGHT { landing(m) } else { inside(m.p.madd(dir, FAR[k])) }
+    if m.kind == BISHOP { to = m.p.madd(dir, clear_run(g, m.p, dir, FAR[k])) }
+    (dir, to)
+}
+
+/// How much of the way is done at u of the time.
+fn part(kind: u32, u: f32) -> f32 {
+    if kind == KNIGHT { u } else { if kind == ROOK { u * u * 0.4 + u * 0.6 } else { 1.0 - (1.0 - u) * (1.0 - u) } }
+}
+
+fn touches(kind: u32, p: V3, dir: V3, q: V3) -> bool {
+    let off = q.sub(p)
+    let d = off.length()
+    if kind == PAWN { d < WIDE[0] + 0.75 && off.dot(dir) > d * 0.55 } else { d < WIDE[kind.to_u64()] }
+}
+
+/// Seconds until the blow i has begun would reach j, if j stood still. NEVER when it would miss.
+pub fn blow_on(g: G, i: u64, j: u64) -> f32 {
+    let (m, t) = (g.men[i], g.men[j])
+    if i == j || !m.live || !t.live || m.st != WINDUP && m.st != STRIKE { return NEVER }
+    let k = m.kind.to_u64()
+    let (dir, to) = if m.st == STRIKE { (m.dir, m.to) } else { course(g, m) }
+    let from = if m.st == STRIKE { m.from } else { m.p }
+    let wait = if m.st == STRIKE { 0.0 } else { maxf(0.0, m.wind - m.t) }
+    let u0 = if m.st == STRIKE { sat(m.t / LAST[k]) } else { 0.0 }
+    let rest = (1.0 - u0) * LAST[k]
+    if (m.hit >> j.to_u32()) & 1 == 1 && m.st == STRIKE { return NEVER }
+    if m.kind == KNIGHT { return if t.p.flat_to(to) < WIDE[1] + 0.4 { wait + rest } else { NEVER } }
+    for s in 0..=12u32 {
+        let q = s.to_f32() / 12.0
+        if touches(m.kind, from.mix(to, part(m.kind, u0 + (1.0 - u0) * q)), dir, t.p) { return wait + rest * q }
+    }
+    if m.kind == QUEEN && t.p.flat_to(to) < 2.8 { return wait + rest }
+    NEVER
+}
+
+/// The blow that will reach j first: who and when. MEN when there is none.
+pub fn G.threat(g: G, j: u64) -> (u64, f32) {
+    let (who, when) = (MEN, NEVER)
+    for i in 0..MEN {
+        let w = blow_on(g, i, j)
+        if w < when { who = i
+            when = w }
+    }
+    (who, when)
 }
 
 fn G.launch(mut g: G, i: u64) {
     let m = g.men[i]
-    let k = m.kind.to_u64()
     m.st = STRIKE
     m.t = 0.0
     m.hit = 0
     m.from = m.p
-    m.dir = if m.kind == BISHOP || m.kind == ROOK || m.kind == QUEEN { along(m.kind, m.yaw) } else { v3(std.f32.sin(m.yaw), 0.0, -std.f32.cos(m.yaw)) }
-    m.to = if m.kind == KNIGHT { landing(m) } else { inside(m.p.madd(m.dir, FAR[k])) }
-    if m.kind == BISHOP { m.to = m.p.madd(m.dir, clear_run(g, m.p, m.dir, FAR[k])) }
+    let (dir, to) = course(g, m)
+    m.dir = dir
+    m.to = to
     g.men[i] = m
     let id = match m.kind { 0 => S_STAB, 3 => S_CHARGE, 5 => S_STAB, _ => S_DASH }
     g.sound(id, m.p, 0.9, if m.kind == KING { 0.55 } else { 1.0 })
@@ -407,11 +646,12 @@ fn G.land(mut g: G, i: u64) {
         for j in 0..MEN {
             if j == i || (m.hit >> j.to_u32()) & 1 == 1 { continue }
             let t = g.men[j]
-            if t.live && t.p.y < 1.5 && t.p.flat_to(m.p) < r + 0.4 { g.strike(i, j, t.p.sub(m.p).unit()) }
+            if t.live && t.safe <= 0.0 && t.p.y < 1.5 && t.p.flat_to(m.p) < r + 0.4 && g.answer(i, j) == 0 { g.strike(i, j, t.p.sub(m.p).unit()) }
         }
         let q = block_at(g, m.p, 0.2)
         if q is .Some(b) { g.smash(b, v3(0.0, 1.0, 0.0)) }
     }
+    if g.men[i].st == STUN { return }
     g.men[i].st = REST
     g.men[i].t = 0.0
     g.men[i].cool = COOL[k.to_u64()]
@@ -423,9 +663,9 @@ fn G.fly(mut g: G, i: u64, dt: f32) {
     let was = m.p
     m.t += dt
     let u = sat(m.t / LAST[k])
-    let go = if m.kind == KNIGHT { u } else { if m.kind == ROOK { u * u * 0.4 + u * 0.6 } else { 1.0 - (1.0 - u) * (1.0 - u) } }
-    m.p = m.from.mix(m.to, go)
+    m.p = m.from.mix(m.to, part(m.kind, u))
     if m.kind == KNIGHT { m.p.y = 15.0 * u * (1.0 - u) } else { m.p.y = 0.0 }
+    if m.kind == KNIGHT && i != 0 && LAST[1] - m.t <= 0.22 && LAST[1] - m.t + dt > 0.22 { g.glint(i) }
     g.men[i] = m
     if m.kind == ROOK || m.kind == QUEEN {
         let q = block_at(g, m.p, 0.6)
@@ -443,10 +683,7 @@ fn G.fly(mut g: G, i: u64, dt: f32) {
             if j == i || (g.men[i].hit >> j.to_u32()) & 1 == 1 { continue }
             let t = g.men[j]
             if !t.live || t.p.y > 1.7 || t.safe > 0.0 { continue }
-            let off = t.p.sub(m.p)
-            let d = off.length()
-            let ahead = off.dot(m.dir)
-            let touch = if m.kind == PAWN { d < WIDE[0] + 0.75 && ahead > d * 0.55 } else { d < WIDE[k] }
+            let touch = touches(m.kind, m.p, m.dir, t.p)
             // Everything between this frame and the last counts.
             if !touch && m.kind != KING {
                 let e = m.p.sub(was)
@@ -478,10 +715,19 @@ fn G.fly(mut g: G, i: u64, dt: f32) {
                     g.shout_t = 0.7 }
                 return
             }
-            g.strike(i, j, m.dir)
+            let a = g.answer(i, j)
+            if a == 2 { return }
+            if a == 0 { g.strike(i, j, m.dir) }
         }
     }
     if g.men[i].t >= LAST[k] && g.men[i].st == STRIKE { g.land(i) }
+}
+
+/// The last warning: a point of light just before the blow, gold when it can be blocked, red when it can't.
+fn G.glint(mut g: G, i: u64) {
+    let m = g.men[i]
+    let at = m.p.add(v3(0.0, height(m.kind) * 0.82, 0.0)).madd(facing(m.yaw), 0.6)
+    if m.kind == ROOK { g.flare(at, 1.3, 0.22, 20.0, 1.2, 0.5) } else { g.flare(at, 0.8, 0.22, 13.0, 8.0, 2.8) }
 }
 
 fn solid(g: G, p0: V3) -> V3 {
@@ -508,15 +754,47 @@ fn G.body(mut g: G, i: u64, dt: f32) {
     m.safe = maxf(0.0, m.safe - dt)
     m.pop = maxf(0.0, m.pop - dt * 2.2)
     m.hurt = maxf(0.0, m.hurt - dt * 1.6)
+    m.rcool = maxf(0.0, m.rcool - dt)
+    m.gcool = maxf(0.0, m.gcool - dt)
+    m.wary = maxf(0.0, m.wary - dt)
     if m.st == REST { m.t += dt
         if m.t > 0.14 { m.st = FREE } }
-    let fast = SPEED[m.kind.to_u64()] * (if m.st == WINDUP { 0.45 } else { 1.0 })
-    if m.st != STRIKE {
+    if m.st >= ROLL {
+        m.t += dt
+        if m.st == GUARD && m.t >= GUARD_T { m.st = OPEN
+            m.t = 0.0
+            if i == 0 { g.sound(S_MISS, m.p, 0.9, 1.0) } }
+        if m.st == OPEN && m.t >= OPEN_T { m.st = FREE
+            m.gcool = 0.15 }
+        if m.st == STUN {
+            if m.t >= STUN_T[m.kind.to_u64()] { m.st = FREE } else {
+                // Dizzy sparks circle a man who reels.
+                if next_rand(mut g.rnd) < dt * 40.0 { let a = m.t * 10.0 + (if next_rand(mut g.rnd) < 0.5 { 0.0 } else { 3.14 })
+                    g.puffs.push(Puff { kind: 1.0, p: m.p.add(v3(std.f32.cos(a) * 0.8, height(m.kind) + 0.15, std.f32.sin(a) * 0.8)), v: v3(0.0, 0.9, 0.0), size: 0.10, grow: 0.0, life: 0.45, full: 0.45, r: 5.0, g: 8.0, b: 18.0, a: 1.0, spin: 0.0, drag: 1.0 }) }
+            }
+        }
+        if m.st == ROLL {
+            let u = sat(m.t / ROLL_T)
+            let pace = ROLL_FAR[m.kind.to_u64()] / ROLL_T * (1.5 - u)
+            m.p = solid(g, m.p.madd(m.rdir, pace * dt))
+            m.p.y = 0.0
+            m.v = m.rdir.scale(pace * 0.6)
+            m.walk += pace * dt * 0.5
+            if next_rand(mut g.rnd) < dt * 30.0 { g.dust(m.p, 1, 1.6, 0.6) }
+            if m.t >= ROLL_T { m.st = REST
+                m.t = 0.08
+                // A roll that beat a blow comes back sooner.
+                if m.dodged { m.rcool = ROLL_COOL[m.kind.to_u64()] * 0.35 } }
+        }
+    }
+    let fast = SPEED[m.kind.to_u64()] * (match m.st { WINDUP => 0.45f32, GUARD => 0.4f32, OPEN => 0.35f32, STUN => 0.0f32, _ => 1.0f32 })
+    if m.st != STRIKE && m.st != ROLL {
         let air = m.p.y > 0.02
         let rate: f32 = if air { 3.0 } else { 11.0 }
+        if m.st == STUN { rate = 5.0 }
         m.v.x = ease(m.v.x, m.want.x * fast, rate, dt)
         m.v.z = ease(m.v.z, m.want.z * fast, rate, dt)
-        if m.hop && !air { m.v.y = 7.2 }
+        if m.hop && !air && m.st < ROLL { m.v.y = 7.2 }
         m.v.y -= 21.0 * dt
         m.p = m.p.madd(m.v, dt)
         if m.p.y <= 0.0 { m.p.y = 0.0
@@ -526,15 +804,58 @@ fn G.body(mut g: G, i: u64, dt: f32) {
     }
     m.hop = false
     g.men[i] = m
-    if m.st == FREE && m.fire && m.cool <= 0.0 { g.begin(i) }
+    let idle = m.st == FREE || m.st == REST
+    if idle && m.roll && can_roll(m) {
+        g.men[i].st = ROLL
+        g.men[i].t = 0.0
+        g.men[i].dodged = false
+        // Set now, so that a roll cut short still has to be waited for.
+        g.men[i].rcool = ROLL_COOL[m.kind.to_u64()] + ROLL_T
+        let w = v3(m.rdir.x, 0.0, m.rdir.z)
+        g.men[i].rdir = if w.length() > 0.1 { w.unit() } else { facing(m.yaw).scale(-1.0) }
+        g.sound(S_ROLL, m.p, if i == 0 { 0.9 } else { 0.7 }, 1.15 - 0.07 * m.kind.to_f32())
+        g.dust(m.p, 5, 3.0, 0.6)
+        if i == 0 { g.kick = maxf(g.kick, 0.45) }
+    } else {
+        if idle && m.guard && m.gcool <= 0.0 {
+            g.men[i].st = GUARD
+            g.men[i].t = 0.0
+            g.sound(S_STAB, m.p, if i == 0 { 0.7 } else { 0.4 }, 1.5)
+        } else {
+            if m.st == FREE && m.fire && m.cool <= 0.0 { g.begin(i) }
+        }
+    }
     g.men[i].fire = false
+    g.men[i].roll = false
+    g.men[i].guard = false
     if g.men[i].st == WINDUP {
+        let left = g.men[i].wind - g.men[i].t
         g.men[i].t += dt
+        if i != 0 && m.kind != KNIGHT && left > 0.22 && left - dt <= 0.22 { g.glint(i) }
+        if i == 0 && g.assist && !g.auto { g.help_aim(dt) }
         if g.men[i].t >= g.men[i].wind { g.launch(i) }
     } else {
         if g.men[i].st == STRIKE { g.fly(i, dt) }
     }
     g.promote(i)
+}
+
+pub fn can_roll(m: Man) -> bool { (m.st == FREE || m.st == REST) && m.rcool <= 0.0 && m.p.y < 0.05 }
+
+/// Thumbs aim worse than mice: while a blow winds up, the view drifts onto a foe who is nearly in line.
+fn G.help_aim(mut g: G, dt: f32) {
+    let m = g.men[0]
+    let reach = (if m.kind == KING { 3.0f32 } else { FAR[m.kind.to_u64()] }) + 1.5
+    let (best, by) = (NEVER, 0.0f32)
+    for j in 1..MEN {
+        let t = g.men[j]
+        if !t.live || t.safe > 0.3 { continue }
+        let d = t.p.flat_to(m.p)
+        let a = turn(m.yaw, std.f32.atan2(t.p.x - m.p.x, -(t.p.z - m.p.z)))
+        if d < reach && std.f32.abs(a) < 0.38 && std.f32.abs(a) + d * 0.03 < best { best = std.f32.abs(a) + d * 0.03
+            by = a }
+    }
+    if best < NEVER { g.men[0].yaw = m.yaw + clamp(by, -3.2 * dt, 3.2 * dt) }
 }
 
 fn G.spawn(mut g: G, i: u64) {
@@ -566,6 +887,16 @@ pub fn G.tick(mut g: G, real: f32) {
     g.flash = maxf(0.0, g.flash - real * 2.6)
     g.red = maxf(0.0, g.red - real * 1.5)
     g.shout_t -= real
+    g.call_t += real
+    if g.crowned < MEN {
+        let k = g.men[g.crowned]
+        if g.mode != 1 || !k.live || k.kind != KING { g.crowned = MEN } else { if g.call == NO_CALL || g.call_t >= g.call_long {
+            let i = g.crowned
+            g.crowned = MEN
+            g.call_king = i
+            g.announce(CALL_KING, "${NAMES[i]} is king. ${NEEDS[5] - k.prog} more ${if NEEDS[5] - k.prog == 1 { "kill" } else { "kills" }} and they win.")
+        } }
+    }
     g.eye_h = ease(g.eye_h, if g.men[0].live { EYE[g.men[0].kind.to_u64()] } else { 0.42 }, if g.men[0].live { 10.0 } else { 7.0 }, real)
     g.feed_t += real
     let dt = real
@@ -578,11 +909,24 @@ pub fn G.tick(mut g: G, real: f32) {
     }
     if g.mode == 1 { g.clock += dt }
     g.press = maxf(0.0, g.press - real)
+    g.press_roll = maxf(0.0, g.press_roll - real)
+    g.press_guard = maxf(0.0, g.press_guard - real)
     // Hands to intent.
     if g.mode == 1 && !g.auto {
         let (s, c) = std.f32.sin_cos(g.men[0].yaw)
         let l = maxf(1.0, hyp(g.mx, g.my))
         g.men[0].want = v3((c * g.mx + s * g.my) / l, 0.0, (s * g.mx - c * g.my) / l)
+        let me = g.men[0]
+        if g.press_roll > 0.0 && me.live && can_roll(me) {
+            g.men[0].roll = true
+            g.men[0].rdir = me.want
+            g.press_roll = 0.0
+            g.press_guard = 0.0
+        }
+        if g.press_guard > 0.0 && me.live && (me.st == FREE || me.st == REST) && me.gcool <= 0.0 {
+            g.men[0].guard = true
+            g.press_guard = 0.0
+        }
         if g.press > 0.0 || g.held {
             if g.men[0].live && g.men[0].st == FREE && g.men[0].cool <= 0.0 { g.men[0].fire = true
                 g.press = 0.0 }
@@ -596,7 +940,7 @@ pub fn G.tick(mut g: G, real: f32) {
         for i in 0..MEN {
             for j in i + 1..MEN {
                 let (a, b) = (g.men[i], g.men[j])
-                if !a.live || !b.live || a.st == STRIKE || b.st == STRIKE || a.p.y > 1.5 || b.p.y > 1.5 { continue }
+                if !a.live || !b.live || a.st == STRIKE || b.st == STRIKE || a.st == ROLL || b.st == ROLL || a.p.y > 1.5 || b.p.y > 1.5 { continue }
                 let d = a.p.flat_to(b.p)
                 if d < GIRTH * 2.0 && d > 0.001 {
                     let n = v3((a.p.x - b.p.x) / d, 0.0, (a.p.z - b.p.z) / d)
@@ -716,7 +1060,7 @@ test "a king with enough kills wins" {
 
 test "most bots go for the king when there is one" {
     let (with, all) = (0u32, 0u32)
-    for n in 0..12u32 {
+    for n in 0..18u32 {
         let g = G.new()
         g.rnd = 91 + n * 613
         g.start()
@@ -734,6 +1078,7 @@ test "most bots go for the king when there is one" {
         for i in 0..MEN { if i != j && g.men[i].live { all += 1
             if g.pick(i) == j { with += 1 } } }
     }
+    provide { std.sys.Host } { std.sys.Stdio.eprintln("bots after the king: $with of $all") }
     assert all > 40
     assert with * 10 >= all * 6
 }
@@ -748,5 +1093,163 @@ test "bishops keep to diagonals and rooks to straight lines" {
         // Never further than half a step from where they look.
         let f = v3(std.f32.sin(y), 0.0, -std.f32.cos(y))
         assert b.dot(f) > 0.70 && r.dot(f) > 0.70
+    }
+}
+
+/// Test rig only: clears the board but for the player and one bot in front of them.
+/// Test rig only: man i takes the crown with so many kills on it, so many metres away and so far round from where the player looks.
+pub fn G.crown(mut g: G, i: u64, prog: u32) {
+    g.men[i].live = true
+    g.men[i].st = FREE
+    g.men[i].safe = 60.0
+    g.men[i].kind = QUEEN
+    g.men[i].prog = NEEDS[4]
+    g.promote(i)
+    g.men[i].prog = prog
+    g.dirty = true
+}
+
+pub fn G.stage(mut g: G, kind: u32, st: u32) {
+    for i in 1..MEN { g.men[i].live = false
+        g.men[i].back = 999.0 }
+    g.shout_t = 0.0
+    g.men[0].p = v3(0.0, 0.0, 9.0)
+    g.men[0].yaw = 0.0
+    g.men[0].pitch = 0.0
+    g.men[0].hp = 9
+    g.men[0].safe = 0.0
+    g.men[1] = Man { kind, hp: HP[kind.to_u64()], wind: 0.5, p: v3(0.0, 0.0, if kind == KNIGHT { 3.0 } else { 4.6 }), yaw: std.f32.PI, st, rdir: v3(1.0, 0.0, 0.0), safe: 0.0, skill: 0.6, side: 1.0, foe: 0 }
+}
+
+/// Two men face to face, everyone else out of the way: i at the given rank, j as a pawn unless changed.
+fn duel(kind: u32, gap: f32) -> G {
+    let g = G.new()
+    g.start()
+    g.auto = true
+    for i in 0..MEN { g.men[i].live = false
+        g.men[i].back = 999.0
+        g.men[i].safe = 0.0
+        g.men[i].foe = i }
+    for b in mut g.blocks { b.up = 0.0
+        b.gone = 999.0 }
+    for i in 0..2u64 { g.men[i].live = true }
+    g.men[1].kind = kind
+    g.men[1].hp = HP[kind.to_u64()]
+    // Diagonals for the bishop, straight lines for everyone else.
+    let a: f32 = if kind == BISHOP { 0.785398 } else { 0.0 }
+    let d = facing(a)
+    g.men[1].p = d.scale(-gap * 0.5)
+    g.men[1].yaw = a
+    g.men[1].pitch = -std.f32.atan2(EYE[1], gap)
+    g.men[0].p = d.scale(gap * 0.5)
+    g.men[0].yaw = a + std.f32.PI
+    g
+}
+const GAP: [f32; 6] = [3.2, 6.0, 6.0, 7.5, 6.0, 3.0]
+const DT: f32 = 0.0083333
+
+/// Runs one blow from man 1 at man 0, who answers when it is `at` seconds away: 0 nothing, 1 roll, 2 block.
+fn exchange(kind: u32, how: u32, at: f32) -> G {
+    let g = duel(kind, GAP[kind.to_u64()])
+    g.men[1].fire = true
+    g.men[1].wind_x = 0.4
+    let done = false
+    for _n in 0..300u32 {
+        if !done && blow_on(g, 1, 0) <= at { done = true
+            if how == 1 { g.men[0].roll = true
+                g.men[0].rdir = v3(1.0, 0.0, 0.3) }
+            if how == 2 { g.men[0].guard = true } }
+        for i in 0..2u64 { g.body(i, DT) }
+        if g.men[1].st == STUN || !g.men[0].live || g.men[1].st == REST { break }
+    }
+    g
+}
+
+test "a blow nobody answers kills a pawn, at every rank" {
+    for k in 0..6u32 { assert !exchange(k, 0, 0.1).men[0].live }
+}
+
+test "a roll at the right moment beats every blow, rooks included" {
+    for k in 0..6u32 { for at in [0.25f32, 0.15, 0.06] { let g = exchange(k, 1, at)
+        assert g.men[0].live && g.men[1].st != STUN } }
+}
+
+test "a block at the right moment stuns every attacker but a rook, who breaks through" {
+    for k in 0..6u32 { for at in [0.22f32, 0.12, 0.04] {
+        let g = exchange(k, 2, at)
+        if k == ROOK { assert !g.men[0].live } else { assert g.men[0].live && g.men[1].st == STUN && g.men[1].cool > 0.0 }
+    } }
+}
+
+test "a block that comes too early leaves you open" {
+    for k in 0..6u32 { let g = exchange(k, 2, 0.36)
+        assert !g.men[0].live }
+}
+
+test "nobody blocks a blow from behind" {
+    let g = duel(PAWN, 3.2)
+    g.men[0].yaw = 0.0
+    g.men[1].fire = true
+    for _n in 0..80u32 {
+        if blow_on(g, 1, 0) <= 0.1 && g.men[0].st == FREE { g.men[0].guard = true }
+        for i in 0..2u64 { g.body(i, DT) }
+    }
+    assert !g.men[0].live
+}
+
+test "a stunned king loses two hits to one blow" {
+    let g = duel(KING, 3.0)
+    g.men[1].st = STUN
+    g.strike(0, 1, v3(1.0, 0.0, 0.0))
+    assert g.men[1].live && g.men[1].hp == 1
+}
+
+test "a roll goes the way you walk, backward when you stand, and cannot be mashed" {
+    let g = duel(PAWN, 12.0)
+    let p = g.men[0].p
+    g.men[0].roll = true
+    g.men[0].rdir = v3(1.0, 0.0, 0.0)
+    for _n in 0..60u32 { g.body(0, DT)
+        g.men[0].roll = true }
+    let far = g.men[0].p.x - p.x
+    assert far > 4.0 && far < 5.4
+    assert g.men[0].rcool > 0.5
+    let h = duel(PAWN, 12.0)
+    let f = facing(h.men[0].yaw)
+    let q = h.men[0].p
+    h.men[0].roll = true
+    for _n in 0..60u32 { h.body(0, DT) }
+    assert h.men[0].p.sub(q).dot(f) < -4.0
+}
+
+test "every bot's blow gives the player at least 0.45 seconds, at every rank" {
+    provide { std.sys.Host } {
+    for k in 0..6u32 {
+        let least: f32 = 9.0
+        for n in 0..3u32 {
+            let g = duel(k, GAP[k.to_u64()] - n.to_f32() * 0.4)
+            g.men[1].wind_x = TELL[k.to_u64()] - WIND[k.to_u64()]
+            g.men[1].fire = true
+            let t: f32 = 0.0
+            while g.men[0].live && t < 3.0 { for i in 0..2u64 { g.body(i, DT) }
+                t += DT }
+            least = minf(least, t)
+        }
+        std.sys.Stdio.eprintln("${RANKS[k.to_u64()]}: ${(least * 1000.0).to_u32()} ms from first sign to hit")
+        assert least >= 0.45
+    } }
+}
+
+test "the warning shown matches when the blow lands" {
+    for k in 0..6u32 {
+        let g = duel(k, GAP[k.to_u64()])
+        g.men[1].wind_x = 0.3
+        g.men[1].fire = true
+        g.body(1, DT)
+        let say = blow_on(g, 1, 0)
+        let t: f32 = 0.0
+        while g.men[0].live && t < 3.0 { g.body(1, DT)
+            t += DT }
+        assert std.f32.abs(t - say) < 0.08
     }
 }

@@ -49,7 +49,8 @@ export function makeGame({ gl, module, onText, audio }) {
       test ? gl.enable(gl.DEPTH_TEST) : gl.disable(gl.DEPTH_TEST); gl.depthMask(!!write); gl.depthFunc(gl.LEQUAL); gl.depthRange(0, close ? 0.02 : 1);
       if (blend) { gl.enable(gl.BLEND); gl.blendFuncSeparate(gl.ONE, blend === 1 ? gl.ONE_MINUS_SRC_ALPHA : gl.ONE, gl.ZERO, gl.ONE); } else gl.disable(gl.BLEND);
     },
-    js_text(slot, p, n) { onText(slot, S(p, n)); },
+    // A slip in laying out words must not stop the game.
+    js_text(slot, p, n) { const s = S(p, n); try { onText(slot, s); } catch (e) { console.error(e); } },
     js_sample(i, p, n, rate) { audio && audio.sample(i, F(p, n).slice(), rate); },
     js_play(i, gain, rate, pan) { audio && audio.play(i, gain, rate, pan); },
   };

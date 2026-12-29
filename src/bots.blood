@@ -1,5 +1,11 @@
-/// The bots. They see what a player sees, choose like a player, and press the same one button.
+/// The bots. They see what a player sees, choose like a player, and press the same buttons.
 namespace body
+
+/// How often a bot tries to block or to roll: at least this much, and this much more with skill (0.15 to 0.75).
+pub const BLOCKS: f32 = 0.08
+pub const BLOCKS_SKILL: f32 = 0.34
+pub const ROLLS: f32 = 0.08
+pub const ROLLS_SKILL: f32 = 0.30
 
 fn G.pick(mut g: G, i: u64) -> u64 {
     let m = g.men[i]
@@ -12,7 +18,8 @@ fn G.pick(mut g: G, i: u64) -> u64 {
         let s = -d + (if j == m.foe { 3.0 } else { 0.0 })
         // The king is everybody's business.
         if t.kind == KING { s += 18.0 + 3.0 * t.prog.to_f32() }
-        if t.st == REST { s += 2.0 }
+        if t.st == REST || t.st == OPEN { s += 2.0 }
+        if t.st == STUN { s += 6.0 }
         if t.safe > 0.3 { s -= 6.0 }
         // The person at the keyboard gets a little room.
         if j == 0 && !g.auto && t.kind != KING { s -= 4.0 }
@@ -94,6 +101,38 @@ pub fn G.head(mut g: G, i: u64, dt: f32) {
     let dir = aim.unit()
     let look = std.f32.atan2(dir.x, -dir.z)
     let rate = 5.5 + 6.0 * m.skill
+    // Once a blow is about to go, the aim is set. That is what makes a late roll work.
+    if m.st == WINDUP && m.wind - m.t < 0.18 { rate = rate * 0.12 }
+    // A blow is coming: a bot needs time to see it, then may block or roll, and gets the moment wrong at times.
+    let (who, when) = g.threat(i)
+    let brace = false
+    if who < MEN && when < 0.9 {
+        let a = g.men[who]
+        if a.blow != m.seen {
+            m.seen = a.blow
+            m.notice = 0.20 + 0.18 * (1.0 - m.skill) + 0.06 * next_rand(mut g.rnd)
+            let block = if a.kind == ROOK { 0.0f32 } else { BLOCKS + BLOCKS_SKILL * m.skill }
+            let r = next_rand(mut g.rnd)
+            m.plan = if r < block { 2 } else { if r < block + ROLLS + ROLLS_SKILL * m.skill { 1 } else { 0 } }
+            m.lead = 0.13 + (next_rand(mut g.rnd) * 2.0 - 1.0) * (0.09 + 0.17 * (1.0 - m.skill))
+        }
+        m.notice -= dt
+        if m.notice <= 0.0 && m.plan == 2 {
+            brace = true
+            let at = if a.st == STRIKE { a.from } else { a.p }
+            look = std.f32.atan2(at.x - m.p.x, -(at.z - m.p.z))
+            rate = 5.5 + 6.0 * m.skill
+            if when <= maxf(m.lead, 0.02) { m.guard = true
+                m.plan = 0 }
+        }
+        if m.notice <= 0.0 && m.plan == 1 && when <= m.lead + 0.07 {
+            let e = g.danger(i)
+            if clear_run(g, m.p, e, 3.0) < 3.0 { e = e.scale(-1.0) }
+            m.rdir = e
+            m.roll = true
+            m.plan = 0
+        }
+    }
     if m.st != STRIKE {
         m.yaw = m.yaw + clamp(turn(m.yaw, look), -rate * dt, rate * dt)
         m.pitch = -std.f32.atan2(EYE[k], maxf(aim.length(), 1.0))
@@ -128,9 +167,12 @@ pub fn G.head(mut g: G, i: u64, dt: f32) {
         go = ok && ahead > 0.0 && ahead < FAR[k] + 0.6
         if m.kind == BISHOP && clear_run(g, m.p, line, minf(ahead, FAR[k])) < ahead - 1.6 { go = false }
         // Once the line is right, look down it.
-        if ok && m.st != STRIKE { m.yaw = m.yaw + clamp(turn(m.yaw, std.f32.atan2(line.x, -line.z)), -2.0 * rate * dt, 2.0 * rate * dt) }
+        if ok && m.st != STRIKE && !brace { m.yaw = m.yaw + clamp(turn(m.yaw, std.f32.atan2(line.x, -line.z)), -2.0 * rate * dt, 2.0 * rate * dt) }
         go = go && along(m.kind, m.yaw).dot(line) > 0.9
     }
+    // Somebody who has just been blocked keeps away for a moment.
+    if m.wary > 0.0 { go = false
+        w = f.scale(-0.8).madd(r, m.side * 0.6) }
     if t.safe > 0.25 { go = false
         w = w.madd(f, -0.8) }
     let e = g.danger(i)
@@ -138,10 +180,11 @@ pub fn G.head(mut g: G, i: u64, dt: f32) {
     let l = w.length()
     if l > 1.0 { w = w.scale(1.0 / l) }
     m.want = steer(g, m.p, w)
-    if go && ready && next_rand(mut g.rnd) < dt * (1.0 + 2.6 * m.skill) {
+    let eager: f32 = if t.st == STUN || t.st == OPEN { 3.0 } else { 1.0 }
+    if go && ready && !brace && next_rand(mut g.rnd) < dt * (1.0 + 2.6 * m.skill) * eager {
         m.fire = true
-        // A hand is slower than a rule: bots hold the blow a moment, and the floor shows it.
-        m.wind_x = 0.26 + 0.28 * (1.0 - m.skill)
+        // Bots hold every blow long enough to be seen. Once blocked, they vary it, so a rhythm learnt by heart fails.
+        m.wind_x = TELL[k] - WIND[k] + 0.14 * (1.0 - m.skill) + (if m.burned { 0.24 * next_rand(mut g.rnd) } else { 0.0 })
     }
     g.men[i] = m
 }

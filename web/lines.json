@@ -1,0 +1,11 @@
+[
+  {"when": "start", "text": "Pawn of the dead!", "sound": "1 Pawn of the dead.mp3", "hit": 2.05},
+  {"when": "knight", "text": "Knightmare!", "sound": "2 Knightmare.mp3", "hit": 1.6},
+  {"when": "bishop", "text": "Bish slapped!", "sound": "3 Bish slapped.mp3", "hit": 1.65},
+  {"when": "rook", "text": "Rook and roll!", "sound": "4 Rook and roll.mp3", "hit": 2.04},
+  {"when": "queen", "text": "Queening spree!", "sound": "5 Queening spree.mp3", "hit": 1.9},
+  {"when": "king", "text": "Kill or be kinged!", "sound": "6 Kill or be kinged.mp3", "hit": 2.37},
+  {"when": "death", "text": "Rest in pieces!", "sound": "7 Rest in pieces.mp3", "hit": 2.18},
+  {"when": "win", "text": "Checkmate!", "sound": "8 Checkmate.mp3", "hit": 1.42},
+  {"when": "newking", "text": "The king must fall!", "sound": "9 The king must fall.mp3", "hit": 2.39}
+]

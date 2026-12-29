@@ -36,7 +36,8 @@ pub fn bc_skip(h: u64, dt: f32) {
     std.hot.box_put(h, move r)
 }
 
-/// 0 look, 1 walk, 2 attack, 3 start, 4 jump, 5 back to the title, 6 let a bot play my part
+/// 0 look, 1 walk, 2 attack, 3 start, 4 jump, 5 back to the title, 6 let a bot play my part,
+/// 8 roll, 9 block, 10 calm camera, 11 help with aim, 14 and 15 where the words of the callout are and how long they stay, 16 when its last beat lands
 @export("bc_input")
 pub fn bc_input(h: u64, kind: u32, x: f32, y: f32) {
     let r = std.hot.box_take<R>(h)
@@ -52,6 +53,10 @@ pub fn bc_input(h: u64, kind: u32, x: f32, y: f32) {
         if x > 0.5 { r.game.press = 0.18 } }
     if kind == 3 { r.game.auto = false
         r.game.start() }
+    if kind == 8 { r.game.press_roll = 0.18 }
+    if kind == 9 { r.game.press_guard = 0.10 }
+    if kind == 10 { r.game.calm = x > 0.5 }
+    if kind == 11 { r.game.assist = x > 0.5 }
     if kind == 4 { r.game.men[0].hop = true }
     if kind == 5 { r.game.mode = 0 }
     // Test rig only: stand at a given rank.
@@ -59,6 +64,23 @@ pub fn bc_input(h: u64, kind: u32, x: f32, y: f32) {
         r.game.men[0].hp = HP[x.to_u64()]
         r.game.men[0].prog = y.to_u32()
         r.game.dirty = true }
+    if kind == 14 { r.game.plate_w = x
+        r.game.plate_h = y }
+    if kind == 15 { r.game.plate_y = x
+        r.game.call_long = y }
+    if kind == 16 { r.game.call_hit = x }
+    if kind == 19 { r.game.stage(0, 0)
+        r.game.men[1].live = false
+        r.game.men[1].back = 999.0
+        r.game.men[0].safe = 999.0 }
+    if kind == 17 { r.game.crown(x.to_u64(), y.to_u32()) }
+    if kind == 18 { let me = r.game.men[0]
+        let i = r.game.men.len() - 1
+        for j in 1..12u64 { if r.game.men[j].kind == 5 && r.game.men[j].safe > 59.0 { i = j } }
+        r.game.men[i].p = me.p.add(v3(std.f32.sin(me.yaw + x) * y, 0.0, -std.f32.cos(me.yaw + x) * y)) }
+    if kind == 13 { r.game.announce(x.to_u32(), "") }
+    // Test rig only: the player and one bot of rank x alone, face to face; the bot goes into state y.
+    if kind == 12 { r.game.stage(x.to_u32(), y.to_u32()) }
     if kind == 6 { r.game.auto = x > 0.5 }
     std.hot.box_put(h, move r)
 }
@@ -74,6 +96,18 @@ pub fn bc_probe(h: u64, mut out: [f32]) {
         let m = g.men[i]
         let q: [f32; 8] = [if m.live { 1.0 } else { 0.0 }, m.kind.to_f32(), m.p.x, m.p.z, m.yaw, m.st.to_f32(), m.prog.to_f32(), m.safe]
         for j in 0..8u64 { out[8 + i * 8 + j] = q[j] }
+    }
+    if out.len() >= 112 {
+        // What the player can see of the next blow, and what they have ready.
+        let (who, when) = g.threat(0)
+        let m = g.men[0]
+        let q: [f32; 8] = [when, if who < MEN { g.men[who].blow.to_f32() } else { 0.0 }, if who < MEN && blockable(g, who, 0) { 1.0 } else { 0.0 }, m.rcool, m.gcool, g.parries.to_f32(), g.dodges.to_f32(), if who < MEN { who.to_f32() } else { -1.0 }]
+        for j in 0..8u64 { out[104 + j] = q[j] }
+    }
+    if out.len() >= 114 {
+        // The announcer: what is up, and how long it has been.
+        out[112] = g.call.to_f32()
+        out[113] = g.call_t
     }
     std.hot.box_put(h, move r)
 }

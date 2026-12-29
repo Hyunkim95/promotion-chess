@@ -1,0 +1,327 @@
+/// The announcer's graphic: a medal with the piece in it, wings that grow with the rank, and light behind.
+/// Sculpted from distance functions like everything else, and drawn as real metal by a camera of its own.
+namespace body
+
+/// Meshes, sent after the queen's crown.
+const E_RING: u32 = 110
+const E_DISH: u32 = 111
+const E_QUILL: u32 = 112
+const E_CREST: u32 = 113
+const E_GEM: u32 = 114
+const E_RAIL: u32 = 115
+const E_TIP: u32 = 116
+const E_SLAB: u32 = 117
+const E_POINT: u32 = 118
+
+/// When it lands, in seconds: the announcer's drum is this far into the sound.
+const HIT: f32 = 0.42
+
+/// Materials of the medal: see the shader.
+const GOLD: f32 = 3.0
+const STEEL: f32 = 4.0
+const BRONZE: f32 = 8.0
+const IRON: f32 = 7.0
+const ENAMEL: f32 = 30.0
+const GEM: f32 = 1.0
+
+/// What each call wears: 0 to 5 the ranks, 6 fallen, 7 the winner, 8 somebody else crowned.
+@derive(Copy)
+struct Dress { frame: f32, quill: f32, wing: u32, rows: u32, long: f32, swords: bool, rays: u32, crest: f32, gems: u32, big: f32 }
+
+fn dress(kind: u32) -> Dress {
+    match kind {
+        0 => Dress { frame: BRONZE, quill: BRONZE, wing: 0, rows: 0, long: 0.0, swords: false, rays: 0, crest: 0.0, gems: 0, big: 0.92 },
+        1 => Dress { frame: STEEL, quill: STEEL, wing: 3, rows: 1, long: 1.05, swords: false, rays: 0, crest: 0.0, gems: 1, big: 0.95 },
+        2 => Dress { frame: STEEL, quill: GOLD, wing: 4, rows: 1, long: 1.25, swords: false, rays: 0, crest: 0.8, gems: 1, big: 0.97 },
+        3 => Dress { frame: GOLD, quill: STEEL, wing: 5, rows: 1, long: 1.4, swords: true, rays: 0, crest: 0.0, gems: 3, big: 1.0 },
+        4 => Dress { frame: GOLD, quill: GOLD, wing: 6, rows: 2, long: 1.55, swords: false, rays: 0, crest: 0.0, gems: 3, big: 1.03 },
+        8 => Dress { frame: IRON, quill: GOLD, wing: 6, rows: 1, long: 1.5, swords: true, rays: 0, crest: 0.0, gems: 3, big: 1.03 },
+        6 => Dress { frame: IRON, quill: IRON, wing: 3, rows: 1, long: 1.05, swords: false, rays: 0, crest: 0.0, gems: 0, big: 0.95 },
+        7 => Dress { frame: GOLD, quill: STEEL, wing: 7, rows: 2, long: 1.75, swords: false, rays: 24, crest: 0.0, gems: 3, big: 1.08 },
+        _ => Dress { frame: GOLD, quill: GOLD, wing: 7, rows: 2, long: 1.75, swords: true, rays: 16, crest: 0.0, gems: 3, big: 1.08 },
+    }
+}
+
+fn e_ring(p: V3) -> f32 {
+    let r = hyp(p.x, p.y)
+    let a = std.f32.atan2(p.y, p.x)
+    // A moulded band, a fine inner rim, a row of beads outside.
+    let d = hyp((r - 1.0) * 0.8, p.z * 1.1) - 0.082
+    d = smax(d, -(hyp(r - 1.0, p.z - 0.10) - 0.045), 0.02)
+    d = minf(d, hyp(r - 0.87, p.z - 0.05) - 0.026)
+    let n: f32 = 36.0
+    let step = std.f32.TAU / n
+    let q = a - std.f32.round(a / step) * step
+    d = minf(d, hyp(hyp(r - 1.115, q * 1.115), p.z) - 0.036)
+    // Four studs that hold it together.
+    let w = std.f32.TAU / 4.0
+    let e = a - (std.f32.floor(a / w) + 0.5) * w
+    smin(d, hyp(hyp((r - 1.02) * 0.9, e * 1.02), p.z * 0.9) - 0.135, 0.03)
+}
+
+fn e_dish(p: V3) -> f32 {
+    let r = hyp(p.x, p.y)
+    let a = std.f32.atan2(p.y, p.x)
+    let ray = 0.016 * std.f32.abs(std.f32.sin(a * 12.0)) * smooth(0.15, 0.6, r)
+    maxf(r - 0.9, std.f32.abs(p.z + 0.16 - 0.14 * r * r - ray) - 0.028) * 0.8
+}
+
+/// One metal feather from the origin up, bending toward +x.
+fn e_quill(p: V3) -> f32 {
+    let u = clamp(p.y, 0.0, 1.0)
+    let x = p.x - 0.20 * u * u
+    let w = 0.012 + 0.125 * smooth(-0.05, 0.30, u) * std.f32.sqrt(maxf(0.0, 1.0 - u * u * u))
+    let k = std.f32.abs(x) / w
+    let t = 0.012 + 0.040 * maxf(0.0, 1.0 - k) + 0.006 * std.f32.sin((p.y - std.f32.abs(x) * 1.6) * 74.0) * sat(k * 3.0)
+    let spine = hyp(x, p.z - 0.02) - 0.017 * (1.0 - 0.6 * u)
+    minf(maxf(maxf(std.f32.abs(x) - w, std.f32.abs(p.z) - t), maxf(p.y - 1.0, -p.y)), maxf(spine, maxf(p.y - 0.97, -p.y - 0.03))) * 0.62
+}
+
+fn e_crest(p: V3) -> f32 {
+    let q = v3(std.f32.abs(p.x), p.y, p.z)
+    let d = sd_bone(q, v3(0.0, 0.0, 0.0), v3(0.0, 0.30, 0.0), 0.075, 0.115)
+    d = smin(d, sd_bone(q, v3(0.0, 0.30, 0.0), v3(0.0, 0.66, 0.0), 0.115, 0.006), 0.05)
+    d = smin(d, sd_bone(q, v3(0.03, 0.10, 0.0), v3(0.24, 0.30, 0.0), 0.05, 0.06), 0.05)
+    d = smin(d, sd_bone(q, v3(0.24, 0.30, 0.0), v3(0.34, 0.16, 0.0), 0.06, 0.012), 0.04)
+    smin(d, sd_box(q, v3(0.0, 0.06, 0.0), v3(0.17, 0.035, 0.09), 0.03), 0.02)
+}
+
+fn e_gem(p: V3) -> f32 {
+    let q = v3(std.f32.abs(p.x), std.f32.abs(p.y), std.f32.abs(p.z))
+    maxf((q.x + q.y * 0.72 + q.z * 0.9) * 0.62 - 0.095, q.y - 0.19)
+}
+
+/// The plate the pun is written on: a straight length that stretches, and a pointed end, both left open where they meet. Half as tall as it is from middle to rim.
+fn e_rail(p: V3) -> f32 {
+    let y = std.f32.abs(p.y)
+    let d = hyp((y - 0.94) * 0.9, p.z) - 0.105
+    minf(d, hyp(y - 0.76, p.z + 0.02) - 0.030)
+}
+
+fn e_tip(p: V3) -> f32 {
+    let y = std.f32.abs(p.y)
+    let k = maxf(y - 0.94, (y + p.x - 0.94) * 0.7071)
+    let d = hyp(k * 0.9, p.z) - 0.105
+    d = minf(d, hyp(k + 0.13, p.z + 0.02) - 0.030)
+    d = smin(d, hyp(hyp(p.x - 0.98, y), p.z * 0.9) - 0.20, 0.04)
+    d = smin(d, sd_bone(v3(p.x, y, p.z), v3(1.05, 0.0, 0.0), v3(1.62, 0.0, 0.0), 0.10, 0.01), 0.06)
+    d * 0.9
+}
+
+fn e_slab(p: V3) -> f32 { maxf(std.f32.abs(p.y) - 0.92, std.f32.abs(p.z + 0.06) - 0.04) }
+
+fn e_point(p: V3) -> f32 { maxf(maxf(std.f32.abs(p.y) - 0.92, (std.f32.abs(p.y) + p.x - 0.92) * 0.7071), std.f32.abs(p.z + 0.06) - 0.04) }
+
+/// Sends the medal's parts to the graphics chip.
+fn emblem_parts() needs { Js } {
+    send(skin(v3(-1.24, -1.24, -0.2), v3(1.24, 1.24, 0.24), 0.024, { p => e_ring(p) }, { p => e_ring(p) }))
+    send(skin(v3(-1.0, -1.0, -0.26), v3(1.0, 1.0, 0.14), 0.034, { p => e_dish(p) }, { p => e_dish(p) }))
+    send(skin(v3(-0.20, -0.10, -0.10), v3(0.42, 1.08, 0.12), 0.015, { p => e_quill(p) }, { p => e_quill(p) }))
+    send(skin(v3(-0.46, -0.14, -0.18), v3(0.46, 0.74, 0.18), 0.022, { p => e_crest(p) }, { p => e_crest(p) }))
+    send(skin(v3(-0.24, -0.26, -0.24), v3(0.24, 0.26, 0.24), 0.02, { p => e_gem(p) }, { p => e_gem(p) }))
+    send(skin(v3(-0.56, -1.12, -0.18), v3(0.56, 1.12, 0.18), 0.032, { p => e_rail(p) }, { p => e_rail(p) }))
+    send(skin(v3(-0.40, -1.12, -0.26), v3(1.70, 1.12, 0.26), 0.032, { p => e_tip(p) }, { p => e_tip(p) }))
+    send(skin(v3(-0.60, -1.0, -0.16), v3(0.60, 1.0, 0.04), 0.05, { p => e_slab(p) }, { p => e_slab(p) }))
+    send(skin(v3(-0.42, -1.0, -0.16), v3(1.0, 1.0, 0.04), 0.05, { p => e_point(p) }, { p => e_point(p) }))
+}
+
+/// Where the medal hangs: its size, and how far above the middle of the picture. A tall screen keeps its top corner free.
+fn hang(aspect: f32, half: f32, w: Dress) -> (f32, f32) {
+    let size = minf(0.385 * w.big, half * aspect * 0.95 / (1.05 + w.long * 0.96))
+    (size, half * (if aspect < 0.8 { 0.53 } else { 0.69 }))
+}
+
+/// A swing past the end and back.
+fn over(u: f32, by: f32) -> f32 {
+    let q = 1.0 - sat(u)
+    1.0 - q * q * (q * (1.0 + by) - by)
+}
+
+/// Draws the call, if one is on. Everything hangs from `now`, the seconds since it began.
+fn R.emblem(r: R, aspect: f32) needs { Js } {
+    let g = r.game
+    if g.call == NO_CALL || g.mode == 0 { return }
+    let (now, last) = (g.call_t, g.call_long)
+    if now > last || now < HIT - 0.26 { return }
+    let kind = g.call
+    let w = dress(kind)
+    let calm = g.calm
+    // In: it drops out of the air onto its place. Out: it folds and lifts away.
+    let come = sat((now - HIT + 0.26) / 0.26)
+    // The second drum, at the end of the line, knocks it once more.
+    let knock = if calm || now < g.call_hit { 0.0 } else { std.f32.exp((g.call_hit - now) * 8.0) }
+    let go = sat((now - last + 0.32) / 0.32)
+    let slam = if calm { 1.0 } else { 1.0 + 2.4 * (1.0 - come) * (1.0 - come) }
+    let open = over((now - HIT + 0.06) / 0.46, if calm { 0.0 } else { 1.9 }) * (1.0 - go)
+    let shown = if calm { smooth(0.0, 1.0, come) } else { 1.0 }
+    let fov: f32 = 0.6
+    let half = std.f32.tan(fov * 0.5) * 8.0
+    // Never wider than the screen, never lower than the upper third.
+    let (fit, high) = hang(aspect, half, w)
+    let size = fit * slam * (1.0 + 0.10 * knock) * (1.0 - 0.7 * go) * (0.3 + 0.7 * shown)
+    let at_y = high + go * half * 0.55
+    let eye = v3(0.0, 6.0, 0.0)
+    // Seen from inside the ruin with the sunset at the viewer's back, so that the metal catches it.
+    let (sa, ca) = std.f32.sin_cos(2.35f32)
+    let f = v3(sa, 0.0, -ca)
+    let x = v3(ca, 0.0, sa)
+    let up = v3(0.0, 1.0, 0.0)
+    let base = Axes { x, y: up, z: f.scale(-1.0) }
+    let lean = if calm { 0.0 } else { 0.10 * std.f32.sin(now * 2.2) }
+    let a = base.turned(up, lean).turned(base.x, 0.06 + 0.5 * (1.0 - come) * (if calm { 0.0 } else { 1.0 }))
+    if kind == 6 { a = a.turned(a.z, 0.13 * over((now - HIT) / 0.4, 2.5)) }
+    let c = eye.madd(f, 8.0).madd(up, at_y)
+    let vp = perspective(fov, aspect, 0.5, 60.0).mul(view_of(eye, x, up, f))
+    Js.use_program(r.p_solid)
+    Js.state(1, 1, 0, 1)
+    um("uVP", vp)
+    u3("uEye", eye)
+    u3("uSun", x.scale(-0.55).add(up.scale(0.75)).add(f.scale(-0.7)).unit())
+    u1("uNear", 1.0)
+    let l: Vec<f32> = []
+    // The plate, as wide as the page says the words are.
+    if g.plate_w > 0.0 {
+        let tall = g.plate_h * half
+        let wide = maxf(0.0, g.plate_w * 2.0 * half * aspect - tall * 0.2) * over((now - HIT + 0.08) / 0.24, if calm { 0.0 } else { 1.2 }) * (1.0 - go) + 0.001
+        let q = eye.madd(f, 8.0).madd(up, (1.0 - 2.0 * g.plate_y) * half)
+        for part in 0..2u32 {
+            l.clear()
+            let (m, e): (f32, f32) = if part == 0 { (w.frame, 0.0) } else { (ENAMEL, if kind == 6 || kind == 8 { 0.8 } else { 0.0 }) }
+            put(mut l, base, q, v3(maxf(0.001, (wide * 2.0 - tall * 0.3) / 1.07), tall, tall), m, e, 0.4, 0.0)
+            Js.draw((if part == 0 { E_RAIL } else { E_SLAB }) + 1, l)
+            l.clear()
+            for s in 0..2u32 {
+                let ends = if s == 0 { base } else { Axes { x: base.x.scale(-1.0), y: base.y.scale(-1.0), z: base.z } }
+                put(mut l, ends, q.madd(ends.x, wide), v3(tall, tall * 1.008, tall * 1.03), m, e, 0.4, 0.0)
+            }
+            Js.draw((if part == 0 { E_TIP } else { E_POINT }) + 1, l)
+        }
+        l.clear()
+    }
+    put(mut l, a, c, one(size), w.frame, 0.0, 0.3, 0.0)
+    Js.draw(E_RING + 1, l)
+    l.clear()
+    put(mut l, a, c, one(size), ENAMEL, if kind == 6 || kind == 8 { 0.8 } else { 0.0 }, 0.3, 0.0)
+    Js.draw(E_DISH + 1, l)
+    // Wings, the longest feather on top.
+    l.clear()
+    for row in 0..w.rows {
+        for i in 0..w.wing {
+            let u = i.to_f32() / maxf(1.0, (w.wing - 1).to_f32())
+            let k = if row == 0 { 1.0f32 } else { 0.62f32 }
+            let droop: f32 = if kind == 6 { 1.05 } else { 0.0 }
+            let an = mixf(0.10 + 0.05 * i.to_f32(), mixf(0.62, 2.05, u) + droop, open)
+            let long = w.long * mixf(1.0, 0.50, u) * k * (0.35 + 0.65 * sat(open))
+            for s in 0..2u32 {
+                let m: f32 = if s == 0 { 1.0 } else { -1.0 }
+                let from = a.x.scale(m * (0.80 + 0.10 * std.f32.sin(u * std.f32.PI))).add(a.y.scale(0.42 - 0.80 * u)).add(a.z.scale(-0.10 - 0.03 * i.to_f32() + (if row == 1 { 0.09 } else { 0.0 })))
+                let (sn, cs) = std.f32.sin_cos(an)
+                let y = a.y.scale(cs).add(a.x.scale(sn * m))
+                let q = a.x.scale(cs * m).sub(a.y.scale(sn))
+                put(mut l, Axes { x: q, y, z: a.z }, c.madd(from, size), v3(size * (0.75 + 0.35 * long) * k, size * long, size), w.quill, 0.0, 0.1 * i.to_f32(), 0.0)
+            }
+        }
+    }
+    if w.rays > 0 {
+        for i in 0..w.rays {
+            let an = i.to_f32() / w.rays.to_f32() * std.f32.TAU + now * (if calm { 0.0 } else { 0.10 })
+            let (sn, cs) = std.f32.sin_cos(an)
+            let y = a.y.scale(cs).add(a.x.scale(sn))
+            let q = a.x.scale(cs).sub(a.y.scale(sn))
+            let long = (if i % 2 == 0 { 0.62 } else { 0.40 }) * sat(open)
+            put(mut l, Axes { x: q, y, z: a.z }, c.madd(y, size * 1.02).madd(a.z, -0.22 * size), v3(size * 0.55, size * long, size * 0.8), GOLD, 0.0, 0.7, 0.0)
+        }
+    }
+    if l.len() > 0 { Js.draw(E_QUILL + 1, l) }
+    if w.swords {
+        l.clear()
+        for s in 0..2u32 {
+            let m: f32 = if s == 0 { 1.0 } else { -1.0 }
+            // Blades point down and out, hilts above the shoulders.
+            let (sn, cs) = std.f32.sin_cos(0.70f32 * m)
+            let y = a.y.scale(cs).add(a.x.scale(sn))
+            let q = a.x.scale(cs).sub(a.y.scale(sn))
+            let slide = (1.0 - over((now - HIT + 0.12) / 0.35, 0.6)) * 2.0 + go * 1.4
+            put(mut l, Axes { x: a.z, y: q, z: y }, c.madd(y, size * (1.28 + slide)).madd(a.z, -0.26 * size), one(size * 1.36), STEEL, 0.0, 0.2, 0.0)
+        }
+        Js.draw(SWORD.to_u32() + 1, l)
+    }
+    if w.crest > 0.0 {
+        l.clear()
+        put(mut l, a, c.madd(a.y, size * 1.02), one(size * w.crest), w.frame, 0.0, 0.5, 0.0)
+        Js.draw(E_CREST + 1, l)
+    }
+    if w.gems > 0 {
+        l.clear()
+        let beat = 0.8 + 0.4 * std.f32.sin(now * 5.0)
+        put(mut l, a, c.madd(a.y, size * -1.06).madd(a.z, size * 0.10), one(size * 1.15), GEM, beat, 0.5, 0.0)
+        if w.gems > 1 { for s in 0..2u32 {
+            let m: f32 = if s == 0 { 1.0 } else { -1.0 }
+            put(mut l, a, c.madd(a.x, m * size * 1.02).madd(a.z, size * 0.10), one(size * 0.8), GEM, beat, 0.2, 0.0)
+        } }
+        Js.draw(E_GEM + 1, l)
+    }
+    // The piece itself stands in the ring and out over its top, turning to look at you.
+    let piece = if kind == 6 { PAWN } else { if kind >= 7 { KING } else { kind } }
+    let tall = height(piece)
+    let k = size * (if piece == PAWN { 1.75 } else { if piece == KNIGHT { 1.95 } else { if piece == ROOK { 1.80 } else { 2.12 } } }) / tall
+    let swing = (1.0 - over((now - HIT + 0.26) / 0.75, 0.8)) * (if calm { 0.0 } else { 2.6 }) + (if piece == KNIGHT { 2.45 } else { 0.4 })
+    let b = a.turned(a.y, swing)
+    if kind == 6 { b = b.turned(a.z, -0.42 * over((now - HIT) / 0.5, 1.5)) }
+    l.clear()
+    put(mut l, b, c.madd(a.y, size * -0.84).madd(a.z, size * 0.12), one(k), if kind == 6 { 10.0 } else { 0.0 }, if kind == 6 { 1.0 } else { 0.0 }, 0.37, if piece >= QUEEN { 1.0 } else { 0.0 })
+    // Checkmate: the other king falls at the winner's feet, on the second drum.
+    if kind == 7 {
+        let drop = sat((now - g.call_hit + 0.55) / 0.55)
+        let q = a.turned(a.y, -0.5).turned(a.z, -1.42 * drop * drop)
+        put(mut l, q, c.madd(a.x, size * -0.62).madd(a.y, size * (-0.86 + 0.10 * drop)).madd(a.z, size * 0.62), one(k * 0.66), 10.0, 0.0, 0.71, 1.0)
+    }
+    Js.draw(piece + 1, l)
+}
+
+/// Light behind the medal and sparks off it. Same camera, drawn with the dust.
+fn R.emblem_light(r: R, aspect: f32) needs { Js } {
+    let g = r.game
+    if g.call == NO_CALL || g.mode == 0 { return }
+    let (now, last) = (g.call_t, g.call_long)
+    if now > last { return }
+    let w = dress(g.call)
+    let fov: f32 = 0.6
+    let half = std.f32.tan(fov * 0.5) * 8.0
+    let (size, high) = hang(aspect, half, w)
+    let eye = v3(0.0, 6.0, 0.0)
+    let (sa, ca) = std.f32.sin_cos(2.35f32)
+    let (f, x, up) = (v3(sa, 0.0, -ca), v3(ca, 0.0, sa), v3(0.0, 1.0, 0.0))
+    let c = eye.madd(f, 8.0).madd(up, high)
+    um("uVP", perspective(fov, aspect, 0.5, 60.0).mul(view_of(eye, x, up, f)))
+    u3("uEye", eye)
+    u3("uR", x)
+    u3("uU", up)
+    Js.state(1, 0, 1, 1)
+    let l: Vec<f32> = []
+    let out = 1.0 - sat((now - last + 0.32) / 0.32)
+    let red = g.call == 6 || g.call == 8
+    let hit = if g.calm || now < HIT { 0.0 } else { std.f32.exp((HIT - now) * 5.0) + (if now < g.call_hit { 0.0 } else { 0.8 * std.f32.exp((g.call_hit - now) * 5.0) }) }
+    let rank = minf(1.0, w.long * 0.6 + 0.2)
+    let q: [f32; 16] = [c.x + f.x * 0.6, c.y, c.z + f.z * 0.6, size * (2.3 + 1.2 * hit), if red { 1.6 } else { 1.5 }, if red { 0.14 } else { 0.85 }, if red { 0.05 } else { 0.30 }, (0.30 + 0.9 * hit) * out * rank, 0.0, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0]
+    for v in q { l.push(v) }
+    if !g.calm {
+        let n: i32 = 14 + (w.long * 20.0).to_i32()
+        // Two bursts, one with each drum. They fly behind the medal and the plate, never over the words.
+        for burst in 0..2u32 { for j in 0..n {
+            let i = j + burst.to_i32() * 100
+            let from = if burst == 0 { HIT } else { g.call_hit }
+            let an = hash3(i, 5, 1) * std.f32.TAU
+            let v = size * (2.2 + 5.0 * hash3(i, 7, 1))
+            let t = maxf(0.0, now - from)
+            let run = (1.0 - std.f32.exp(-t * 3.2)) / 3.2
+            let life = sat(1.0 - t / (0.5 + 1.0 * hash3(i, 9, 1)))
+            if life <= 0.0 || now < from { continue }
+            let (sn, cs) = std.f32.sin_cos(an)
+            let p = c.madd(f, 0.6).madd(x, cs * (size + v * run)).madd(up, sn * (size + v * run) - 1.1 * size * t * t)
+            let s: [f32; 16] = [p.x, p.y, p.z, 0.020 + 0.022 * hash3(i, 3, 2), if red { 12.0 } else { 13.0 }, if red { 1.4 } else { 6.5 }, if red { 0.4 } else { 1.8 }, life * out, x.x * cs * 0.10 * life, sn * 0.10 * life, x.z * cs * 0.10 * life, 0.0, 1.0, 0.0, 0.0, 0.0]
+            for u in s { l.push(u) }
+        } }
+    }
+    Js.draw(CARD.to_u32() + 1, l)
+}

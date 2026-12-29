@@ -66,6 +66,7 @@ pub struct R {
     p_solid: u32 = 0
     p_depth: u32 = 0
     p_puff: u32 = 0
+    beams: Vec<f32> = []
     p_down: u32 = 0
     p_up: u32 = 0
     p_rays: u32 = 0
@@ -278,6 +279,7 @@ pub fn R.load(mut r: R) -> u32 needs { Js } {
         Js.sample(s - 24, v, RATE)
     }
     if s == 40 { r.scenery() }
+    if s == 42 { emblem_parts() }
     if s >= STEPS { return 1000 }
     r.boot
 }
@@ -391,12 +393,14 @@ fn half_of(a: u32, k: u32) -> u32 { let q = a / k
 /// Everything that stands or flies, sorted by model.
 fn R.gather(mut r: R, look: Axes) {
     for l in mut r.lists { l.clear() }
+    r.beams.clear()
     for i in 0..MEN {
         let m = r.game.men[i]
         if !m.live { continue }
         let mine = i == 0 && r.game.mode == 1 && !r.game.auto
         // Pawns, bishops and kings would only see the inside of their own heads.
         if mine && (m.kind == PAWN || m.kind == BISHOP || m.kind == KING || r.game.eye_h < EYE[m.kind.to_u64()] - 0.10) { continue }
+        if mine && m.st >= ROLL && m.st != STUN { continue }
         let k = m.kind.to_u64()
         let a = heading(m.yaw)
         let fast = sat(hyp(m.v.x, m.v.z) / 6.0)
@@ -408,6 +412,34 @@ fn R.gather(mut r: R, look: Axes) {
                 p.y += std.f32.abs(step) * 0.13 * fast
                 a = a.turned(a.z, step * 0.07 * fast)
                 a = a.turned(a.x, -0.10 * fast)
+            }
+            if m.st == ROLL {
+                // Head over heels the way it goes, tucked in, never through the floor.
+                let u = sat(m.t / ROLL_T)
+                let q = u * u * (3.0 - 2.0 * u)
+                let an = q * std.f32.TAU
+                let tuck = 1.0 - 0.24 * std.f32.sin(u * std.f32.PI)
+                let half = height(m.kind) * 0.5 * tuck
+                a = a.turned(v3(m.rdir.z, 0.0, -m.rdir.x), an)
+                s = v3(1.0, tuck, 1.0)
+                let up = std.f32.abs(std.f32.cos(an)) * half + std.f32.abs(std.f32.sin(an)) * 0.74
+                p = v3(m.p.x, up, m.p.z).madd(a.y, -half)
+            }
+            if m.st == GUARD || m.st == OPEN {
+                // A blade held across, bright while it can catch a blow, dropped once it can't.
+                let f = facing(m.yaw)
+                let on = m.st == GUARD
+                a = a.turned(a.x, if on { -0.14 } else { 0.24 })
+                let at = m.p.madd(f, 0.95).add(v3(0.0, height(m.kind) * (if on { 0.62 } else { 0.30 }), 0.0))
+                let b = heading(m.yaw + std.f32.HALF_PI).turned(f, if on { 0.30 } else { -0.5 })
+                put(mut r.lists[SWORD], b, at.madd(b.z, 0.55), one(1.0), 4.0, if on { 0.9 } else { 0.0 }, 0.2, 0.0)
+                if on { let q: [f32; 16] = [at.x, at.y, at.z, 1.0, 6.0, 4.0, 1.4, 0.5, 0.0, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0]
+                    for x in q { r.lists[CARD].push(x) } }
+            }
+            if m.st == STUN {
+                let u = sat(m.t / STUN_T[k])
+                let w = (1.0 - u) * 0.34 + 0.05
+                a = a.turned(a.x, -0.46 * (1.0 - u) + std.f32.sin(m.t * 11.0) * w * 0.6).turned(a.z, std.f32.cos(m.t * 9.0) * w)
             }
             if m.st == WINDUP {
                 let u = sat(m.t / maxf(m.wind, 0.01))
@@ -459,10 +491,14 @@ fn R.gather(mut r: R, look: Axes) {
     for i in 0..MEN {
         let m = r.game.men[i]
         if m.kind != KING || !m.live || i == 0 && r.game.mode == 1 { continue }
-        for w in 0..2u32 {
-            let q: [f32; 16] = [m.p.x, 16.0 + height(KING), m.p.z, if w == 0 { 1.1 } else { 0.32 }, 5.0, 2.9, 1.0, if w == 0 { 0.45 } else { 0.9 }, 0.0, 15.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0]
-            for x in q { r.lists[CARD].push(x) }
-        }
+        // Wider with distance, so that it reads as well from the far side; open above the head, so that it never hides him up close.
+        let far = m.p.flat_to(r.game.eye)
+        let wide = 0.55 + 0.050 * far
+        let foot = height(KING) + 0.9
+        let near = 0.35 + 0.65 * smooth(4.0, 11.0, far)
+        let beat = 0.88 + 0.12 * std.f32.sin(r.game.time * 5.0)
+        let q: [f32; 16] = [m.p.x, foot + 22.0, m.p.z, wide, 0.62, 0.10, 1.0, near * beat, 0.0, 22.0 - wide, 0.0, 0.0, 2.0, 0.0, 0.0, 0.0]
+        for x in q { r.beams.push(x) }
     }
     // Embers on the wind.
     let t = r.game.time
@@ -520,7 +556,7 @@ fn R.marks(r: R) needs { Js } {
         }
         b[n * 4] = if mine && m.kind != KNIGHT && m.kind != KING { 0.55 } else { w }
         b[n * 4 + 1] = if m.st == WINDUP { sat(m.t / maxf(m.wind, 0.01)) } else { if m.st == STRIKE { 1.0 } else { 0.0 } }
-        b[n * 4 + 2] = if mine { 1.0 } else { 0.0 }
+        b[n * 4 + 2] = if mine { 1.0 } else { if m.kind == ROOK { 2.0 } else { 0.0 } }
         b[n * 4 + 3] = if mine { if m.cool > 0.0 { 0.12 } else { 0.42 } } else { 1.0 }
         n += 1
     }
@@ -603,10 +639,25 @@ fn R.camera(mut r: R, dt: f32) -> (V3, Axes) {
                 yaw = m.yaw + turn(m.yaw, std.f32.atan2(q.x, -q.z)) * sat((2.4 - m.back) * 2.0)
                 pitch = 0.16
             }
+            if m.live && m.st == ROLL {
+                // A tumble the way you go: down, over and up again, and out of it facing where you faced.
+                let u = sat(m.t / ROLL_T)
+                let (up, on) = (std.f32.sin(u * std.f32.PI), std.f32.sin(u * std.f32.TAU))
+                let (ahead, right) = (m.rdir.dot(f), m.rdir.dot(v3(-f.z, 0.0, f.x)))
+                let k: f32 = if r.game.calm { 0.10 } else { 1.0 }
+                eye.y = mixf(eye.y, minf(eye.y, 0.62), up * (if r.game.calm { 0.35 } else { 0.80 }))
+                pitch -= ahead * (0.62 * up + 0.42 * on) * k
+                roll -= right * (0.80 * up + 0.45 * on) * k
+            }
+            if m.live && m.st == STUN {
+                let w = (1.0 - sat(m.t / STUN_T[k])) * (if r.game.calm { 0.2 } else { 1.0 })
+                roll += std.f32.sin(m.t * 6.0) * 0.16 * w
+                pitch += std.f32.cos(m.t * 5.0) * 0.07 * w
+            }
             if m.st == STRIKE && m.kind == KNIGHT { pitch -= 0.35 * smooth(0.35, 1.0, m.t / LAST[1]) }
         }
     }
-    let s = r.game.shake * r.game.shake * 0.055
+    let s = r.game.shake * r.game.shake * (if r.game.calm { 0.012 } else { 0.055 })
     yaw += (noise3(v3(t * 31.0, 1.0, 1.0)) - 0.5) * s * 2.0
     pitch += (noise3(v3(t * 31.0, 5.0, 1.0)) - 0.5) * s * 2.0
     roll += (noise3(v3(t * 27.0, 9.0, 1.0)) - 0.5) * s * 2.0
@@ -618,8 +669,9 @@ fn R.camera(mut r: R, dt: f32) -> (V3, Axes) {
     let (sr, cr) = std.f32.sin_cos(roll)
     let x2 = x.scale(cr).add(y.scale(sr))
     let y2 = y.scale(cr).sub(x.scale(sr))
-    r.fov = base + r.game.kick * 0.17
-    if r.w > 0 && r.h > r.w { r.fov += 0.25 }
+    r.fov = base + r.game.kick * (if r.game.calm { 0.05 } else { 0.17 })
+    // A phone held upright would see a slot; give it more.
+    if r.w > 0 && r.h > r.w { r.fov += if r.game.mode == 1 { 0.44 } else { 0.25 } }
     r.game.eye = eye
     (eye, Axes { x: x2, y: y2, z: f.scale(-1.0) })
 }
@@ -673,11 +725,36 @@ fn R.weapon(r: R, eye: V3, look: Axes, aspect: f32) -> Vec<f32> {
             z += 0.10
         }
     }
+    if m.st == GUARD || m.st == OPEN {
+        // The blade comes up across the view, and drops when the moment has passed.
+        let up = if m.st == GUARD { smooth(0.0, 0.05, m.t) } else { 1.0 - smooth(0.0, 0.14, m.t) }
+        let low = if m.st == OPEN { smooth(0.0, 0.10, m.t) * (1.0 - smooth(OPEN_T - 0.14, OPEN_T, m.t)) } else { 0.0 }
+        rx = mixf(rx, 0.0, up) - low * 0.7
+        ry = mixf(ry, 1.42, up)
+        rz = mixf(rz, 0.26, up)
+        x = mixf(x, (if m.kind == PAWN { 0.24 } else { 0.36 }) * minf(aspect, 1.0), up)
+        y = mixf(y, -0.09, up) - low * 0.20
+        z = mixf(z, 0.52, up)
+    }
+    if m.st == ROLL { y -= 0.5 * std.f32.sin(sat(m.t / ROLL_T) * std.f32.PI) }
     let a = look.turned(look.x, rx).turned(look.y, ry)
     a = a.turned(a.z, rz)
     let p = eye.madd(look.x, x + sway * 0.012).madd(look.y, y + std.f32.abs(sway) * 0.016 + r.game.men[0].v.y * -0.004).madd(look.z, -z)
-    put(mut l, a, p, one(if m.kind == PAWN { 0.72 } else { 0.8 }), 4.0, 0.0, 0.1, 0.0)
+    put(mut l, a, p, one(if m.kind == PAWN { 0.72 } else { if m.st == GUARD || m.st == OPEN { 0.56 } else { 0.8 } }), 4.0, 0.0, 0.1, 0.0)
     l
+}
+
+/// The program for dust, sparks and light, ready to draw.
+fn R.dust_setup(r: R, vp: M4, eye: V3, look: Axes) needs { Js } {
+    Js.use_program(r.p_puff)
+    Js.texture(0, r.t_noise)
+    Js.uniform_int("uNoise", 0)
+    um("uVP", vp)
+    u3("uSun", r.sun)
+    u1("uTime", r.game.time)
+    u3("uEye", eye)
+    u3("uR", look.x)
+    u3("uU", look.y)
 }
 
 pub fn R.paint(mut r: R, dt: f32, w: u32, h: u32) needs { Js } {
@@ -734,29 +811,32 @@ pub fn R.paint(mut r: R, dt: f32, w: u32, h: u32) needs { Js } {
     Js.uniform_int("uDiscN", n.to_i32())
     r.solids(true)
     let me = r.game.men[0]
-    if g_mode == 1 && !r.game.auto && me.live && me.kind == QUEEN && r.game.eye_h > EYE[4] - 0.1 {
+    if g_mode == 1 && !r.game.auto && me.live && me.st != ROLL && me.kind == QUEEN && r.game.eye_h > EYE[4] - 0.1 {
         let l: Vec<f32> = []
         put(mut l, heading(me.yaw), me.p, one(1.0), 0.0, 0.0, 0.0, 1.0)
         Js.draw(TIARA.to_u32() + 1, l)
     }
-    if g_mode == 1 && !r.game.auto && me.live && (me.kind == PAWN || me.kind == BISHOP || me.kind == KING) {
+    if g_mode == 1 && !r.game.auto && me.live && (me.kind == PAWN || me.kind == BISHOP || me.kind == KING || me.st == GUARD || me.st == OPEN) {
         let l = r.weapon(eye, look, aspect)
         Js.state(1, 1, 0, 1)
         um("uVP", perspective(1.0, aspect, 0.03, 20.0).mul(view_of(eye, look.x, look.y, f)))
         u1("uNear", 1.0)
-        Js.draw((if me.kind == PAWN { DAGGER } else { if me.kind == BISHOP { SABRE } else { SWORD } }).to_u32() + 1, l)
+        Js.draw((if me.kind == PAWN { DAGGER } else { if me.kind == BISHOP || me.kind == KNIGHT { SABRE } else { SWORD } }).to_u32() + 1, l)
     }
-    // Dust, sparks and light.
-    Js.use_program(r.p_puff)
-    Js.texture(0, r.t_noise)
-    Js.uniform_int("uNoise", 0)
-    um("uVP", vp)
-    u3("uSun", r.sun)
-    u3("uEye", eye)
-    u3("uR", look.x)
-    u3("uU", look.y)
+    r.dust_setup(vp, eye, look)
+    // Kings' pillars, faint through walls and full where nothing is in the way.
+    if r.beams.len() > 0 {
+        for pass in 0..2u32 {
+            Js.state(pass, 0, 1, 0)
+            u1("uBeam", if pass == 0 { 0.55 } else { 0.75 })
+            Js.draw(CARD.to_u32() + 1, r.beams)
+        }
+    }
+    r.emblem(aspect)
+    r.dust_setup(vp, eye, look)
     Js.state(1, 0, 1, 0)
     if r.lists[CARD].len() > 0 { Js.draw(CARD.to_u32() + 1, r.lists[CARD]) }
+    r.emblem_light(aspect)
     Js.resolve(r.t_scene, r.t_flat)
     Js.mips(r.t_flat)
     // Glow.
@@ -802,7 +882,7 @@ pub fn R.paint(mut r: R, dt: f32, w: u32, h: u32) needs { Js } {
     Js.uniform_int("uSrc", 0)
     Js.uniform_int("uGlow", 1)
     Js.uniform_int("uRays", 2)
-    let dash: f32 = if me.st == STRIKE && g_mode == 1 && me.kind != PAWN { 0.32 } else { 0.0 }
+    let dash: f32 = if g_mode != 1 || r.game.calm { 0.0 } else { if me.st == STRIKE && me.kind != PAWN { 0.32 } else { if me.st == ROLL { 0.26 } else { 0.0 } } }
     u4("uFx", sat(r.game.kick * 0.45 + dash), r.game.red, if g_mode == 1 && !me.live { 0.65 } else { 0.0 }, if g_mode == 1 && me.kind == KING && me.live { 0.22 + 0.08 * std.f32.sin(r.game.time * 3.0) } else { 0.0 })
     u4("uFx2", r.game.flash * 0.6, 1.0, 0.0, 0.0)
     u1("uTime", r.game.time)
@@ -866,7 +946,22 @@ fn R.words(mut r: R, vp: M4, eye: V3, look: Axes, aspect: f32) needs { Js } {
         r.game.feed = ""
         r.game.dirty = false
     }
-    Js.text(5, "${r.game.mode}\t${if r.game.shout_t > 0.0 { 1u32 } else { 0u32 }}\t${r.game.clock.to_u32()}\t${r.game.winner}\t${NAMES[r.game.winner]}\t${(r.game.over * 10.0).to_u32()}\t${if r.game.men[0].live { 1u32 } else { 0u32 }}\t${r.game.men[r.game.winner].kills}\t${r.game.men[0].kills}\t${r.game.men[0].deaths}")
+    // A new call: which medal, and what goes under the pun. The page adds the pun and the voice.
+    if r.game.call_new {
+        r.game.call_new = false
+        Js.text(9, "${r.game.call}\t${r.game.call_under}")
+    }
+    Js.text(5, "${r.game.mode}\t${if r.game.shout_t > 0.0 { 1u32 } else { 0u32 }}\t${r.game.clock.to_u32()}\t${r.game.winner}\t${NAMES[r.game.winner]}\t${(r.game.over * 10.0).to_u32()}\t${if r.game.men[0].live { 1u32 } else { 0u32 }}\t${r.game.men[r.game.winner].kills}\t${r.game.men[0].kills}\t${r.game.men[0].deaths}\t${r.game.parries}\t${r.game.dodges}")
+    // The blow on its way to the player: how soon, from where, whether a block would stop it; then what is ready.
+    let me = r.game.men[0]
+    let (who, when) = r.game.threat(0)
+    let on = r.game.mode == 1 && who < MEN && me.live && me.safe < when && me.st != ROLL
+    let turn_to: f32 = if on { let a = r.game.men[who]
+        let at = if a.st == STRIKE { a.from } else { a.p }
+        turn(me.yaw, std.f32.atan2(at.x - me.p.x, -(at.z - me.p.z))) } else { 0.0 }
+    let block = on && blockable(r.game, who, 0)
+    let wait = if me.st == ROLL { 1.0 } else { me.rcool / ROLL_COOL[me.kind.to_u64()] }
+    Js.text(8, "${if on { (when * 1000.0).to_i32() } else { -1i32 }}\t${(turn_to * 1000.0).to_i32()}\t${if block { 1u32 } else { 0u32 }}\t${(sat(wait) * 100.0).to_u32()}\t${me.st}\t${if on { r.game.men[who].blow } else { 0u32 }}")
     // Names over heads.
     let s: str = ""
     if r.game.mode == 1 {
@@ -880,7 +975,7 @@ fn R.words(mut r: R, vp: M4, eye: V3, look: Axes, aspect: f32) needs { Js } {
             let cx = (vp.m[0] * q.x + vp.m[4] * q.y + vp.m[8] * q.z + vp.m[12]) / cw * 0.5 + 0.5
             let cy = 0.5 - (vp.m[1] * q.x + vp.m[5] * q.y + vp.m[9] * q.z + vp.m[13]) / cw * 0.5
             if cx < -0.05 || cx > 1.05 || cy < -0.1 || cy > 1.05 { continue }
-            s.push("$i\t${(cx * 10000.0).to_i32()}\t${(cy * 10000.0).to_i32()}\t${(cw * 100.0).to_i32()}\t${NAMES[i]}\t${m.kind}\t${m.hp}\t${HP[m.kind.to_u64()]}\t${m.prog}\n")
+            s.push("$i\t${(cx * 10000.0).to_i32()}\t${(cy * 10000.0).to_i32()}\t${(cw * 100.0).to_i32()}\t${NAMES[i]}\t${m.kind}\t${m.hp}\t${HP[m.kind.to_u64()]}\t${m.prog}\t${if m.st == STUN { 1u32 } else { 0u32 }}\n")
         }
     }
     Js.text(6, s)
