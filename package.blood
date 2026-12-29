@@ -1,0 +1,9 @@
+/// Promotion: a first-person chess action game. Everything but the thin browser layer in web/ is Blood.
+Package {
+    name: "body"
+    version: "0.1.0"
+    toolchain: "0.0.24"
+    entry: "body.root"
+    caps: []
+    ffi: Ffi { symbols: ["bc_*", "js_*"], common: Link { ld_flags: ["--allow-undefined"] } }
+}

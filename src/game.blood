@@ -1,0 +1,752 @@
+/// The rules. Everyone, player and bot alike, is a Man, moves by the same numbers and dies by the same blows.
+namespace body
+
+pub const SQ: f32 = 2.4
+/// Half the board, in metres: 14 squares a side.
+pub const HALF: f32 = 16.8
+pub const MEN: u64 = 12
+/// Kills needed to leave each rank. The last one is what a king needs to win.
+pub const NEEDS: [u32; 6] = [1, 1, 2, 2, 2, 3]
+pub const HP: [u32; 6] = [1, 1, 1, 2, 2, 3]
+pub const WIND: [f32; 6] = [0.05, 0.10, 0.10, 0.26, 0.10, 0.16]
+pub const LAST: [f32; 6] = [0.17, 0.60, 0.20, 0.56, 0.24, 0.24]
+pub const FAR: [f32; 6] = [2.5, 10.0, 9.6, 14.4, 12.0, 1.3]
+pub const WIDE: [f32; 6] = [1.55, 3.0, 1.35, 1.6, 1.55, 2.9]
+pub const COOL: [f32; 6] = [0.36, 0.50, 0.50, 0.80, 0.45, 0.80]
+pub const SPEED: [f32; 6] = [6.6, 7.6, 7.4, 6.2, 8.6, 5.0]
+pub const EYE: [f32; 6] = [1.62, 2.66, 2.72, 2.46, 3.44, 3.72]
+pub const GIRTH: f32 = 0.78
+
+pub const FREE: u32 = 0
+pub const WINDUP: u32 = 1
+pub const STRIKE: u32 = 2
+pub const REST: u32 = 3
+
+@derive(Copy)
+pub struct Man {
+    live: bool = true
+    kind: u32 = 0
+    hp: u32 = 1
+    prog: u32 = 0
+    kills: u32 = 0
+    deaths: u32 = 0
+    p: V3 = V3 {}
+    v: V3 = V3 {}
+    yaw: f32 = 0.0
+    pitch: f32 = 0.0
+    st: u32 = 0
+    t: f32 = 0.0
+    wind: f32 = 0.1
+    dir: V3 = V3 {}
+    from: V3 = V3 {}
+    to: V3 = V3 {}
+    cool: f32 = 0.0
+    safe: f32 = 1.5
+    back: f32 = 0.0
+    pop: f32 = 0.0
+    hurt: f32 = 0.0
+    hit: u32 = 0
+    walk: f32 = 0.0
+    // What this man wants to do. The player's hands or a bot's head fill these in.
+    want: V3 = V3 {}
+    fire: bool = false
+    hop: bool = false
+    // Bot only.
+    foe: u64 = 0
+    think: f32 = 0.0
+    side: f32 = 1.0
+    skill: f32 = 0.5
+    dodge: f32 = 0.0
+    wind_x: f32 = 0.0
+}
+
+@derive(Copy)
+pub struct Block { c: V3, up: f32 = 1.0, gone: f32 = 0.0 }
+
+@derive(Copy)
+pub struct Shard { mesh: u32, mat: f32, p: V3, v: V3, ax: V3, an: f32, spin: f32, life: f32, heat: f32, size: f32, seed: f32, rest: f32 }
+
+@derive(Copy)
+pub struct Puff { kind: f32, p: V3, v: V3, size: f32, grow: f32, life: f32, full: f32, r: f32, g: f32, b: f32, a: f32, spin: f32, drag: f32 }
+
+/// A sound to play this frame.
+@derive(Copy)
+pub struct Noise { id: u32, p: V3, gain: f32, rate: f32 }
+
+pub struct G {
+    men: Vec<Man>
+    blocks: Vec<Block>
+    shards: Vec<Shard>
+    puffs: Vec<Puff>
+    noises: Vec<Noise>
+    rnd: u32 = 2463534242
+    /// 0 title, 1 playing, 2 over
+    mode: u32 = 0
+    clock: f32 = 0.0
+    time: f32 = 0.0
+    slow: f32 = 1.0
+    freeze: f32 = 0.0
+    shake: f32 = 0.0
+    kick: f32 = 0.0
+    flash: f32 = 0.0
+    red: f32 = 0.0
+    winner: u64 = 0
+    over: f32 = 0.0
+    killer: u64 = 0
+    eye: V3 = V3 {}
+    eye_h: f32 = 1.5
+    roll: f32 = 0.0
+    bob: f32 = 0.0
+    press: f32 = 0.0
+    held: bool = false
+    mx: f32 = 0.0
+    my: f32 = 0.0
+    feed: str = ""
+    feed_t: f32 = 0.0
+    shout: str = ""
+    shout2: str = ""
+    shout_t: f32 = 0.0
+    dirty: bool = true
+    step_t: f32 = 0.0
+    auto: bool = false
+}
+
+pub const NAMES: [str; 12] = ["You", "Elo Vera", "Zugzwang", "pawn_shop", "Knight Owl", "en_passant", "Bishop Please", "stale mate", "rookie_err", "Gambit Annie", "fork_lift", "tempo tantrum"]
+pub const RANKS: [str; 6] = ["Pawn", "Knight", "Bishop", "Rook", "Queen", "King"]
+pub const LOW: [str; 6] = ["pawn", "knight", "bishop", "rook", "queen", "king"]
+pub const VERBS: [str; 6] = ["Stab", "Leap where you look", "Slash along a diagonal", "Charge in a straight line", "Dash in any of eight directions", "Sweep all around you"]
+
+/// Stone cover, by square. It breaks and grows back.
+const COVER: [i32; 28] = [-5, -3, -4, -3, 4, -4, 4, -3, -4, 4, -4, 3, 4, 3, 5, 3, -1, -2, 1, 1, 0, -6, -6, 0, 6, 0, -1, 2]
+
+pub fn G.new() -> G {
+    let g = G { men: [], blocks: [], shards: [], puffs: [], noises: [] }
+    for i in 0..COVER.len() / 2 {
+        g.blocks.push(Block { c: v3(COVER[i * 2].to_f32() * SQ, 0.0, COVER[i * 2 + 1].to_f32() * SQ) })
+    }
+    g.start()
+    g.mode = 0
+    g
+}
+
+pub fn G.start(mut g: G) {
+    g.men.clear()
+    g.shards.clear()
+    for i in 0..MEN {
+        let a = i.to_f32() / MEN.to_f32() * std.f32.TAU
+        let m = Man { skill: 0.15 + 0.6 * next_rand(mut g.rnd), side: if i % 2 == 0 { 1.0 } else { -1.0 } }
+        // The player starts at the near edge, looking at the sun.
+        m.p = v3(std.f32.sin(a) * 13.2, 0.0, std.f32.cos(a) * 13.2)
+        m.yaw = -a
+        m.think = next_rand(mut g.rnd) * 0.5
+        g.men.push(m)
+    }
+    for b in mut g.blocks { b.up = 1.0 }
+    g.clock = 0.0
+    g.mode = 1
+    g.over = 0.0
+    g.slow = 1.0
+    g.feed = ""
+    g.dirty = true
+    g.eye_h = EYE[0]
+    g.say("Pawn", "Every kill counts. ${NEEDS[0]} makes you a knight.")
+}
+
+pub fn G.say(mut g: G, a: str, b: str) {
+    g.shout = a.clone()
+    g.shout2 = b.clone()
+    g.shout_t = 2.4
+    g.dirty = true
+}
+
+pub fn G.sound(mut g: G, id: u32, p: V3, gain: f32, rate: f32) { g.noises.push(Noise { id, p, gain, rate }) }
+
+fn rnd(mut g: G) -> f32 { next_rand(mut g.rnd) * 2.0 - 1.0 }
+
+pub fn G.dust(mut g: G, p: V3, n: u32, force: f32, size: f32) {
+    if g.puffs.len() > 420 { return }
+    for i in 0..n {
+        let a = next_rand(mut g.rnd) * std.f32.TAU
+        let s = force * (0.35 + 0.65 * next_rand(mut g.rnd))
+        let l = 0.7 + 0.9 * next_rand(mut g.rnd)
+        g.puffs.push(Puff { kind: 0.0, p: p.add(v3(std.f32.cos(a) * 0.3, 0.12, std.f32.sin(a) * 0.3)), v: v3(std.f32.cos(a) * s, 0.5 + 0.6 * next_rand(mut g.rnd), std.f32.sin(a) * s), size: size * (0.5 + 0.7 * next_rand(mut g.rnd)), grow: size * 1.5, life: l, full: l, r: 0.42, g: 0.34, b: 0.28, a: 0.30, spin: a, drag: 3.6 })
+    }
+}
+
+pub fn G.sparks(mut g: G, p: V3, n: u32, force: f32, hot: bool) {
+    if g.puffs.len() > 420 { return }
+    for i in 0..n {
+        let d = v3(rnd(mut g), rnd(mut g) * 0.8 + 0.5, rnd(mut g)).unit()
+        let l = 0.25 + 0.5 * next_rand(mut g.rnd)
+        g.puffs.push(Puff { kind: 1.0, p, v: d.scale(force * (0.3 + 0.9 * next_rand(mut g.rnd))), size: 0.022, grow: 0.0, life: l, full: l, r: if hot { 16.0 } else { 9.0 }, g: if hot { 5.0 } else { 7.0 }, b: if hot { 1.0 } else { 4.0 }, a: 1.0, spin: 0.0, drag: 1.4 })
+    }
+}
+
+/// Which stone a man is cut from. The player is ivory.
+pub fn stone(i: u64) -> f32 { if i == 0 { 0.0 } else { 9.0 + i.to_f32() } }
+
+/// Breaks a man into the pieces he was sculpted from.
+pub fn G.shatter(mut g: G, i: u64, push: V3) {
+    let m = g.men[i]
+    let (s, c) = std.f32.sin_cos(m.yaw)
+    for n in 0..SHARDS {
+        if g.shards.len() > 230 { break }
+        let q = shard_seed(m.kind, n)
+        let at = v3(m.p.x + q.x * c - q.z * s, m.p.y + q.y, m.p.z + q.x * s + q.z * c)
+        let out = v3(at.x - m.p.x, 0.25, at.z - m.p.z).scale(5.0)
+        let v = out.add(push.scale(0.4 + 0.6 * next_rand(mut g.rnd))).add(v3(rnd(mut g) * 1.6, 1.0 + 3.6 * next_rand(mut g.rnd), rnd(mut g) * 1.6))
+        g.shards.push(Shard { mesh: 6 + m.kind * SHARDS.to_u32() + n.to_u32(), mat: stone(i), p: at, v, ax: v3(rnd(mut g), rnd(mut g), rnd(mut g)).unit(), an: 0.0, spin: 4.0 + 9.0 * next_rand(mut g.rnd), life: 3.2 + 1.6 * next_rand(mut g.rnd), heat: 1.0, size: 1.0, seed: m.yaw, rest: 0.16 })
+    }
+    g.dust(m.p, 9, 3.0, 0.7)
+    g.sparks(m.p.add(v3(0.0, height(m.kind) * 0.5, 0.0)), 26, 9.0, true)
+    g.sound(S_BREAK, m.p, 1.0, 1.25 - m.kind.to_f32() * 0.09)
+}
+
+fn near(g: G, p: V3) -> f32 { sat(1.0 - g.eye.sub(p).length() / 26.0) }
+
+pub fn G.smash(mut g: G, k: u64, push: V3) {
+    let b = g.blocks[k]
+    if b.up < 0.4 { return }
+    g.blocks[k].up = 0.0
+    g.blocks[k].gone = 14.0
+    for n in 0..12u32 {
+        if g.shards.len() > 230 { break }
+        let q = v3(rnd(mut g) * 0.9, rnd(mut g) * 1.1, rnd(mut g) * 0.9)
+        g.shards.push(Shard { mesh: RUBBLE + n % 4, mat: 2.0, p: b.c.add(q).add(v3(0.0, 1.0, 0.0)), v: q.scale(2.4).add(push.scale(0.3 + 0.7 * next_rand(mut g.rnd))).add(v3(0.0, 2.6, 0.0)), ax: v3(rnd(mut g), rnd(mut g), rnd(mut g)).unit(), an: rnd(mut g) * 3.0, spin: 3.0 + 6.0 * next_rand(mut g.rnd), life: 3.2 + 1.6 * next_rand(mut g.rnd), heat: 0.0, size: 0.55 + 0.6 * next_rand(mut g.rnd), seed: next_rand(mut g.rnd), rest: 0.3 })
+    }
+    g.dust(v3(b.c.x, 0.4, b.c.z), 14, 4.4, 1.2)
+    g.sound(S_BREAK, b.c, 1.0, 0.62)
+    g.shake = maxf(g.shake, 0.5 * near(g, b.c))
+}
+
+/// Man i lands a blow on man j.
+pub fn G.strike(mut g: G, i: u64, j: u64, dir: V3) {
+    let t = g.men[j]
+    if !t.live || t.safe > 0.0 || g.mode == 2 { return }
+    let push = dir.scale(7.5)
+    if t.hp > 1 {
+        g.men[j].hp -= 1
+        g.men[j].hurt = 1.0
+        g.men[j].safe = if t.kind == KING { 0.7 } else { 0.55 }
+        g.men[j].v = push
+        if g.men[j].st != STRIKE { g.men[j].st = REST
+            g.men[j].t = 0.0 }
+        g.sparks(t.p.add(v3(0.0, height(t.kind) * 0.55, 0.0)), 18, 7.0, true)
+        g.sound(S_CRACK, t.p, 1.0, 0.9)
+        if i == 0 { g.freeze = 0.05 }
+        if j == 0 { g.red = 1.0
+            g.shake = 0.8 }
+        g.dirty = true
+        return
+    }
+    g.shatter(j, push)
+    let was = t.kind
+    g.men[j].live = false
+    g.men[j].deaths += 1
+    // Whoever dies starts again: a pawn with no kills toward anything.
+    g.men[j].kind = PAWN
+    g.men[j].prog = 0
+    g.men[j].back = 2.4
+    g.men[i].kills += 1
+    g.men[i].prog += 1
+    // A kill mends the killer, except a king: the hunt has to be able to wear one down.
+    if g.men[i].kind != KING && g.men[i].hp < HP[g.men[i].kind.to_u64()] { g.men[i].hp += 1 }
+    let line = "${NAMES[i]}\t${NAMES[j]}\t${t.kind}\n"
+    g.feed.push(line)
+    g.feed_t = 0.0
+    g.dirty = true
+    if was == KING {
+        g.sound(S_BELL, g.eye, 0.7, 0.7)
+        g.say("${NAMES[j]} lost the crown", if i == 0 { "You brought the king down." } else { "${NAMES[i]} brought the king down." })
+    }
+    if i == 0 {
+        g.freeze = 0.075
+        g.kick = 1.0
+        g.shake = maxf(g.shake, 0.55)
+        if was != KING && g.men[0].prog < NEEDS[g.men[0].kind.to_u64()] {
+            let left = NEEDS[g.men[0].kind.to_u64()] - g.men[0].prog
+            g.say("", if g.men[0].kind == KING { "$left more to win" } else { "$left more for ${RANKS[g.men[0].kind.to_u64() + 1]}" })
+            g.shout_t = 1.3
+        }
+    }
+    if j == 0 {
+        g.killer = i
+        g.red = 1.0
+        g.shake = 1.0
+        g.slow = 0.35
+        g.say(if was == PAWN { "Pawn again" } else { "Back to pawn" }, if was == PAWN { "${NAMES[i]} got you." } else { "${NAMES[i]} took you down as a ${LOW[was.to_u64()]}. Climb again." })
+        g.shout_t = 3.4
+    }
+    if g.men[i].kind == KING && g.men[i].prog >= NEEDS[5] {
+        if g.mode == 0 { g.men[i].kind = PAWN
+            g.men[i].prog = 0
+            g.men[i].hp = 1
+            return }
+        g.mode = 2
+        g.winner = i
+        g.over = 0.0
+        g.slow = 0.12
+        g.flash = 0.6
+        g.sound(S_BELL, g.eye, 1.0, 0.5)
+        g.sound(S_SLAM, g.eye, 1.0, 0.7)
+        g.say("", "")
+    }
+}
+
+/// The living king with the fewest kills to go, or MEN when there is none.
+pub fn G.closest_king(g: G) -> u64 {
+    let best: u64 = MEN
+    for i in 0..MEN {
+        let m = g.men[i]
+        if m.live && m.kind == KING && (best == MEN || m.prog > g.men[best].prog) { best = i }
+    }
+    best
+}
+
+/// Raises a man who has the kills for it.
+fn G.promote(mut g: G, i: u64) {
+    let m = g.men[i]
+    if !m.live || m.kind == KING || m.prog < NEEDS[m.kind.to_u64()] || m.st == STRIKE || g.mode == 2 { return }
+    let k = m.kind + 1
+    g.men[i].kind = k
+    g.men[i].prog = 0
+    g.men[i].hp = HP[k.to_u64()]
+    g.men[i].pop = 1.0
+    g.men[i].safe = maxf(m.safe, 0.7)
+    g.men[i].cool = 0.15
+    g.men[i].st = FREE
+    g.dirty = true
+    g.dust(m.p, 8, 4.0, 0.8)
+    g.sparks(m.p.add(v3(0.0, 1.4, 0.0)), 24, 8.0, false)
+    g.sound(S_UP, m.p, if i == 0 { 1.0 } else { 0.45 }, 0.9 + 0.07 * k.to_f32())
+    if i == 0 {
+        g.flash = 0.5
+        g.kick = 1.4
+        g.freeze = 0.10
+        g.shake = 0.7
+        g.say(RANKS[k.to_u64()], if k == KING { "${NEEDS[5]} kills to win. Everyone is hunting you." } else { VERBS[k.to_u64()] })
+        g.shout_t = 2.8
+    }
+    if k == KING {
+        g.sound(S_BELL, g.eye, 1.0, 1.0)
+        if i != 0 { g.say("${NAMES[i]} is king", "Hunt them down. ${NEEDS[5]} kills and they win.") }
+    }
+}
+
+/// The way a piece may go, nearest to where it looks. Bishops take diagonals, rooks take files and ranks.
+pub fn along(kind: u32, yaw: f32) -> V3 {
+    let q = std.f32.TAU / 8.0
+    let a = yaw
+    if kind == BISHOP { a = std.f32.floor(yaw / (2.0 * q)) * 2.0 * q + q }
+    if kind == ROOK { a = std.f32.round(yaw / (2.0 * q)) * 2.0 * q }
+    if kind == QUEEN { a = std.f32.round(yaw / q) * q }
+    v3(std.f32.sin(a), 0.0, -std.f32.cos(a))
+}
+
+fn inside(p: V3) -> V3 { v3(clamp(p.x, -HALF + 0.7, HALF - 0.7), p.y, clamp(p.z, -HALF + 0.7, HALF - 0.7)) }
+
+/// Where a leap from here would come down.
+pub fn landing(m: Man) -> V3 {
+    let e = EYE[KNIGHT.to_u64()]
+    let d = if m.pitch < -0.02 { e / std.f32.tan(-m.pitch) } else { 99.0 }
+    let r = clamp(d, 2.5, FAR[KNIGHT.to_u64()])
+    inside(v3(m.p.x + std.f32.sin(m.yaw) * r, 0.0, m.p.z - std.f32.cos(m.yaw) * r))
+}
+
+fn block_at(g: G, p: V3, r: f32) -> Option<u64> {
+    for i in 0..g.blocks.len() {
+        let b = g.blocks[i]
+        if b.up > 0.5 && std.f32.abs(p.x - b.c.x) < 1.2 + r && std.f32.abs(p.z - b.c.z) < 1.2 + r { return .Some(i) }
+    }
+    .None
+}
+
+/// First stretch of a line that stone does not stop.
+pub fn clear_run(g: G, p: V3, dir: V3, far: f32) -> f32 {
+    let d: f32 = 0.0
+    while d < far {
+        let q = p.madd(dir, d + 0.6)
+        if std.f32.abs(q.x) > HALF - 0.7 || std.f32.abs(q.z) > HALF - 0.7 || block_at(g, q, 0.45).is_some() { return d }
+        d += 0.6
+    }
+    far
+}
+
+fn G.begin(mut g: G, i: u64) {
+    let m = g.men[i]
+    g.men[i].st = WINDUP
+    g.men[i].t = 0.0
+    g.men[i].wind = WIND[m.kind.to_u64()] + m.wind_x
+    if m.kind == ROOK { g.sound(S_CHARGE, m.p, 0.7, 1.2) }
+}
+
+fn G.launch(mut g: G, i: u64) {
+    let m = g.men[i]
+    let k = m.kind.to_u64()
+    m.st = STRIKE
+    m.t = 0.0
+    m.hit = 0
+    m.from = m.p
+    m.dir = if m.kind == BISHOP || m.kind == ROOK || m.kind == QUEEN { along(m.kind, m.yaw) } else { v3(std.f32.sin(m.yaw), 0.0, -std.f32.cos(m.yaw)) }
+    m.to = if m.kind == KNIGHT { landing(m) } else { inside(m.p.madd(m.dir, FAR[k])) }
+    if m.kind == BISHOP { m.to = m.p.madd(m.dir, clear_run(g, m.p, m.dir, FAR[k])) }
+    g.men[i] = m
+    let id = match m.kind { 0 => S_STAB, 3 => S_CHARGE, 5 => S_STAB, _ => S_DASH }
+    g.sound(id, m.p, 0.9, if m.kind == KING { 0.55 } else { 1.0 })
+    if i == 0 { g.kick = maxf(g.kick, if m.kind == PAWN { 0.4 } else { 1.0 }) }
+}
+
+fn G.land(mut g: G, i: u64) {
+    let m = g.men[i]
+    let k = m.kind
+    if k == KNIGHT || k == QUEEN {
+        let r: f32 = if k == KNIGHT { WIDE[1] } else { 2.4 }
+        g.dust(m.p, 12, 6.0, 0.9)
+        g.sound(S_SLAM, m.p, if k == KNIGHT { 1.0 } else { 0.6 }, 1.1)
+        g.shake = maxf(g.shake, (if i == 0 { 0.8 } else { 0.7 }) * near(g, m.p))
+        for j in 0..MEN {
+            if j == i || (m.hit >> j.to_u32()) & 1 == 1 { continue }
+            let t = g.men[j]
+            if t.live && t.p.y < 1.5 && t.p.flat_to(m.p) < r + 0.4 { g.strike(i, j, t.p.sub(m.p).unit()) }
+        }
+        let q = block_at(g, m.p, 0.2)
+        if q is .Some(b) { g.smash(b, v3(0.0, 1.0, 0.0)) }
+    }
+    g.men[i].st = REST
+    g.men[i].t = 0.0
+    g.men[i].cool = COOL[k.to_u64()]
+}
+
+fn G.fly(mut g: G, i: u64, dt: f32) {
+    let m = g.men[i]
+    let k = m.kind.to_u64()
+    let was = m.p
+    m.t += dt
+    let u = sat(m.t / LAST[k])
+    let go = if m.kind == KNIGHT { u } else { if m.kind == ROOK { u * u * 0.4 + u * 0.6 } else { 1.0 - (1.0 - u) * (1.0 - u) } }
+    m.p = m.from.mix(m.to, go)
+    if m.kind == KNIGHT { m.p.y = 15.0 * u * (1.0 - u) } else { m.p.y = 0.0 }
+    g.men[i] = m
+    if m.kind == ROOK || m.kind == QUEEN {
+        let q = block_at(g, m.p, 0.6)
+        if q is .Some(b) { g.smash(b, m.dir.scale(9.0)) }
+        if m.kind == ROOK && next_rand(mut g.rnd) < dt * 40.0 { g.dust(m.p, 1, 1.5, 0.8) }
+    }
+    if m.kind == PAWN || m.kind == KING {
+        let q = block_at(g, m.p, 0.3)
+        if q is .Some(_) { g.men[i].p = was
+            g.men[i].from = was
+            g.men[i].to = was }
+    }
+    if m.kind != KNIGHT {
+        for j in 0..MEN {
+            if j == i || (g.men[i].hit >> j.to_u32()) & 1 == 1 { continue }
+            let t = g.men[j]
+            if !t.live || t.p.y > 1.7 || t.safe > 0.0 { continue }
+            let off = t.p.sub(m.p)
+            let d = off.length()
+            let ahead = off.dot(m.dir)
+            let touch = if m.kind == PAWN { d < WIDE[0] + 0.75 && ahead > d * 0.55 } else { d < WIDE[k] }
+            // Everything between this frame and the last counts.
+            if !touch && m.kind != KING {
+                let e = m.p.sub(was)
+                let l = e.length()
+                if l > 0.001 {
+                    let s = clamp(t.p.sub(was).dot(e) / (l * l), 0.0, 1.0)
+                    touch = t.p.sub(was.madd(e, s)).length() < WIDE[k] && m.kind != PAWN
+                }
+            }
+            if !touch { continue }
+            g.men[i].hit = g.men[i].hit | (1u32 << j.to_u32())
+            // Two blows that meet head on cancel out.
+            if t.st == STRIKE && t.kind != KNIGHT && t.dir.dot(m.dir) < -0.35 {
+                let mid = m.p.mix(t.p, 0.5)
+                g.sparks(v3(mid.x, 1.4, mid.z), 40, 11.0, true)
+                g.sound(S_CLASH, mid, 1.0, 1.0)
+                g.men[i].v = m.dir.scale(-13.0)
+                g.men[j].v = t.dir.scale(-13.0)
+                for q in 0..2u32 {
+                    let z = if q == 0 { i } else { j }
+                    g.men[z].st = REST
+                    g.men[z].t = 0.0
+                    g.men[z].cool = 0.45
+                    g.men[z].safe = 0.3
+                }
+                if i == 0 || j == 0 { g.freeze = 0.09
+                    g.shake = 0.9
+                    g.say("", "Clash") 
+                    g.shout_t = 0.7 }
+                return
+            }
+            g.strike(i, j, m.dir)
+        }
+    }
+    if g.men[i].t >= LAST[k] && g.men[i].st == STRIKE { g.land(i) }
+}
+
+fn solid(g: G, p0: V3) -> V3 {
+    let p = inside(p0)
+    for b in g.blocks {
+        if b.up < 0.35 || p.y > 1.7 { continue }
+        let (dx, dz) = (p.x - b.c.x, p.z - b.c.z)
+        let r = 1.2 + GIRTH * 0.85
+        if std.f32.abs(dx) < r && std.f32.abs(dz) < r {
+            if r - std.f32.abs(dx) < r - std.f32.abs(dz) { p.x = b.c.x + (if dx > 0.0 { r } else { -r }) } else { p.z = b.c.z + (if dz > 0.0 { r } else { -r }) }
+        }
+    }
+    p
+}
+
+fn G.body(mut g: G, i: u64, dt: f32) {
+    let m = g.men[i]
+    if !m.live {
+        g.men[i].back -= dt
+        if m.back - dt <= 0.0 { g.spawn(i) }
+        return
+    }
+    m.cool = maxf(0.0, m.cool - dt)
+    m.safe = maxf(0.0, m.safe - dt)
+    m.pop = maxf(0.0, m.pop - dt * 2.2)
+    m.hurt = maxf(0.0, m.hurt - dt * 1.6)
+    if m.st == REST { m.t += dt
+        if m.t > 0.14 { m.st = FREE } }
+    let fast = SPEED[m.kind.to_u64()] * (if m.st == WINDUP { 0.45 } else { 1.0 })
+    if m.st != STRIKE {
+        let air = m.p.y > 0.02
+        let rate: f32 = if air { 3.0 } else { 11.0 }
+        m.v.x = ease(m.v.x, m.want.x * fast, rate, dt)
+        m.v.z = ease(m.v.z, m.want.z * fast, rate, dt)
+        if m.hop && !air { m.v.y = 7.2 }
+        m.v.y -= 21.0 * dt
+        m.p = m.p.madd(m.v, dt)
+        if m.p.y <= 0.0 { m.p.y = 0.0
+            m.v.y = maxf(m.v.y, 0.0) }
+        m.p = solid(g, m.p)
+        m.walk += hyp(m.v.x, m.v.z) * dt
+    }
+    m.hop = false
+    g.men[i] = m
+    if m.st == FREE && m.fire && m.cool <= 0.0 { g.begin(i) }
+    g.men[i].fire = false
+    if g.men[i].st == WINDUP {
+        g.men[i].t += dt
+        if g.men[i].t >= g.men[i].wind { g.launch(i) }
+    } else {
+        if g.men[i].st == STRIKE { g.fly(i, dt) }
+    }
+    g.promote(i)
+}
+
+fn G.spawn(mut g: G, i: u64) {
+    // The quietest of a few corners.
+    let best = v3(0.0, 0.0, 0.0)
+    let far: f32 = -1.0
+    for _k in 0..10u32 {
+        let p = v3(rnd(mut g) * (HALF - 1.6), 0.0, rnd(mut g) * (HALF - 1.6))
+        if block_at(g, p, 1.0).is_some() { continue }
+        let d: f32 = 99.0
+        for j in 0..MEN { if j != i && g.men[j].live { d = minf(d, g.men[j].p.flat_to(p)) } }
+        if d > far { far = d
+            best = p }
+    }
+    let o = g.men[i]
+    g.men[i] = Man { kind: o.kind, hp: HP[o.kind.to_u64()], prog: o.prog, kills: o.kills, deaths: o.deaths, p: best, yaw: std.f32.atan2(-best.x, best.z), skill: o.skill, side: o.side, safe: 1.6, pop: 0.8 }
+    g.dust(best, 6, 2.5, 0.7)
+    if i == 0 {
+        g.flash = 0.35
+        g.red = 0.0
+        g.dirty = true
+    }
+}
+
+pub fn G.tick(mut g: G, real: f32) {
+    g.time += real
+    g.shake = maxf(0.0, g.shake - real * 2.4)
+    g.kick = ease(g.kick, 0.0, 6.0, real)
+    g.flash = maxf(0.0, g.flash - real * 2.6)
+    g.red = maxf(0.0, g.red - real * 1.5)
+    g.shout_t -= real
+    g.eye_h = ease(g.eye_h, if g.men[0].live { EYE[g.men[0].kind.to_u64()] } else { 0.42 }, if g.men[0].live { 10.0 } else { 7.0 }, real)
+    g.feed_t += real
+    let dt = real
+    if g.freeze > 0.0 {
+        g.freeze -= real
+        dt = real * 0.04
+    } else {
+        g.slow = ease(g.slow, 1.0, if g.mode == 2 { 0.7 } else { 2.6 }, real)
+        dt = real * g.slow
+    }
+    if g.mode == 1 { g.clock += dt }
+    g.press = maxf(0.0, g.press - real)
+    // Hands to intent.
+    if g.mode == 1 && !g.auto {
+        let (s, c) = std.f32.sin_cos(g.men[0].yaw)
+        let l = maxf(1.0, hyp(g.mx, g.my))
+        g.men[0].want = v3((c * g.mx + s * g.my) / l, 0.0, (s * g.mx - c * g.my) / l)
+        if g.press > 0.0 || g.held {
+            if g.men[0].live && g.men[0].st == FREE && g.men[0].cool <= 0.0 { g.men[0].fire = true
+                g.press = 0.0 }
+        }
+    }
+    let first: u64 = if g.mode == 1 && !g.auto { 1 } else { 0 }
+    if g.mode != 2 {
+        for i in first..MEN { if g.men[i].live { g.head(i, dt) } }
+        for i in 0..MEN { if g.mode != 2 { g.body(i, dt) } }
+        // Nobody stands inside anybody.
+        for i in 0..MEN {
+            for j in i + 1..MEN {
+                let (a, b) = (g.men[i], g.men[j])
+                if !a.live || !b.live || a.st == STRIKE || b.st == STRIKE || a.p.y > 1.5 || b.p.y > 1.5 { continue }
+                let d = a.p.flat_to(b.p)
+                if d < GIRTH * 2.0 && d > 0.001 {
+                    let n = v3((a.p.x - b.p.x) / d, 0.0, (a.p.z - b.p.z) / d)
+                    let k = (GIRTH * 2.0 - d) * 0.5
+                    g.men[i].p = inside(a.p.madd(n, k))
+                    g.men[j].p = inside(b.p.madd(n, -k))
+                }
+            }
+        }
+        for b in mut g.blocks {
+            if b.up < 1.0 {
+                b.gone -= dt
+                if b.gone < 0.0 { b.up = minf(1.0, b.up + dt * 0.6) }
+            }
+        }
+    } else {
+        // Everyone left falls to pieces, one after another.
+        let was = g.over
+        g.over += real
+        for j in 0..MEN {
+            let at = 0.9 + j.to_f32() * 0.11
+            if j != g.winner && was < at && g.over >= at && g.men[j].live {
+                let away = g.men[j].p.sub(g.men[g.winner].p).unit().scale(5.0)
+                g.shatter(j, away)
+                g.men[j].live = false
+            }
+        }
+    }
+    // Stone and dust.
+    for s in mut g.shards {
+        s.life -= dt
+        s.heat = maxf(0.0, s.heat - dt * 0.55)
+        s.v.y -= 19.0 * dt
+        s.p = s.p.madd(s.v, dt)
+        s.an += s.spin * dt
+        if s.p.y < s.rest && std.f32.abs(s.p.x) < HALF + 0.3 && std.f32.abs(s.p.z) < HALF + 0.3 {
+            s.p.y = s.rest
+            s.v = v3(s.v.x * 0.62, if s.v.y < -1.2 { -s.v.y * 0.34 } else { 0.0 }, s.v.z * 0.62)
+            s.spin *= 0.55
+        }
+        if s.life < 0.7 { s.p.y -= dt * 0.7 }
+    }
+    g.shards.retain { s => s.life > 0.0 && s.p.y > -3.0 }
+    for p in mut g.puffs {
+        p.life -= dt
+        p.p = p.p.madd(p.v, dt)
+        let k = std.f32.exp(-p.drag * dt)
+        p.v = p.v.scale(k)
+        if p.kind > 0.5 { p.v.y -= 12.0 * dt }
+        p.size += p.grow * dt
+    }
+    g.puffs.retain { p => p.life > 0.0 }
+}
+
+fn bench_match(seed: u32) -> (f32, u64, u32) {
+    let g = G.new()
+    g.rnd = seed
+    g.start()
+    g.auto = true
+    let n: u32 = 0
+    while g.mode == 1 && n < 60 * 60 * 12 {
+        g.tick(1.0 / 60.0)
+        g.noises.clear()
+        n += 1
+    }
+    let k: u32 = 0
+    for m in g.men { k += m.kills }
+    (g.clock, g.winner, k)
+}
+
+test "a match between bots ends with a crowned winner" {
+    let (t, w, k) = bench_match(77)
+    assert t < 700.0
+    assert w < MEN
+    assert k >= 11
+}
+
+test "a kill counts once and ranks up at the set number" {
+    let g = G.new()
+    g.start()
+    for i in 0..MEN { g.men[i].safe = 0.0 }
+    g.strike(0, 1, v3(1.0, 0.0, 0.0))
+    assert !g.men[1].live && g.men[0].prog == 1
+    g.strike(0, 1, v3(1.0, 0.0, 0.0))
+    assert g.men[0].prog == 1
+    g.men[0].prog = NEEDS[0]
+    g.promote(0)
+    assert g.men[0].kind == KNIGHT && g.men[0].prog == 0
+}
+
+test "any death, at any rank, for player or bot, means starting again as a pawn" {
+    for j in 0..2u64 {
+        for k in 0..6u32 {
+            let g = G.new()
+            g.start()
+            for i in 0..MEN { g.men[i].safe = 0.0 }
+            g.men[j].kind = k
+            g.men[j].hp = 1
+            g.men[j].prog = NEEDS[k.to_u64()] - 1
+            g.strike(5, j, v3(1.0, 0.0, 0.0))
+            assert !g.men[j].live && g.men[j].kind == PAWN && g.men[j].prog == 0
+            g.spawn(j)
+            assert g.men[j].live && g.men[j].kind == PAWN && g.men[j].prog == 0 && g.men[j].hp == HP[0]
+        }
+    }
+}
+
+test "a king with enough kills wins" {
+    let g = G.new()
+    g.start()
+    for i in 0..MEN { g.men[i].safe = 0.0 }
+    g.men[5].kind = KING
+    g.men[5].prog = NEEDS[5] - 1
+    g.strike(5, 6, v3(1.0, 0.0, 0.0))
+    assert g.mode == 2 && g.winner == 5
+}
+
+test "most bots go for the king when there is one" {
+    let (with, all) = (0u32, 0u32)
+    for n in 0..12u32 {
+        let g = G.new()
+        g.rnd = 91 + n * 613
+        g.start()
+        g.auto = true
+        // Let them spread out, then crown one.
+        for _i in 0..600u32 { g.tick(1.0 / 60.0) }
+        if g.mode != 1 { continue }
+        for i in 0..MEN { if g.men[i].kind == KING { g.men[i].kind = QUEEN } }
+        let j: u64 = (n % 12).to_u64()
+        if !g.men[j].live { continue }
+        g.men[j].kind = KING
+        g.men[j].hp = 3
+        g.men[j].safe = 0.0
+        g.men[j].prog = 0
+        for i in 0..MEN { if i != j && g.men[i].live { all += 1
+            if g.pick(i) == j { with += 1 } } }
+    }
+    assert all > 40
+    assert with * 10 >= all * 6
+}
+
+test "bishops keep to diagonals and rooks to straight lines" {
+    for i in 0..40u32 {
+        let y = i.to_f32() * 0.4 - 8.0
+        let b = along(BISHOP, y)
+        let r = along(ROOK, y)
+        assert std.f32.abs(std.f32.abs(b.x) - std.f32.abs(b.z)) < 0.001
+        assert minf(std.f32.abs(r.x), std.f32.abs(r.z)) < 0.001
+        // Never further than half a step from where they look.
+        let f = v3(std.f32.sin(y), 0.0, -std.f32.cos(y))
+        assert b.dot(f) > 0.70 && r.dot(f) > 0.70
+    }
+}

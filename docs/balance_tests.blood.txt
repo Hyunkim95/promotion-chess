@@ -1,0 +1,29 @@
+namespace body
+test "balance print" {
+    provide { std.sys.Host } {
+    for s in 0..14u32 {
+        let g = G.new()
+        g.rnd = 1000 + s * 7717
+        g.start()
+        g.auto = true
+        let n: u32 = 0
+        let first: f32 = 0.0
+        let falls: u32 = 0
+        let was: u32 = 0
+        while g.mode == 1 && n < 60 * 60 * 12 {
+            g.tick(1.0 / 60.0)
+            g.noises.clear()
+            n += 1
+            let ks: u32 = 0
+            for m in g.men { if m.kind == KING { ks += 1 } }
+            if ks > 0 && first == 0.0 { first = g.clock }
+            if ks < was { falls += was - ks }
+            was = ks
+        }
+        let k: u32 = 0
+        for m in g.men { k += m.kills }
+        std.sys.Stdio.eprintln("match $s: ${g.clock.to_u32()} s, winner kills ${g.men[g.winner].kills}, all kills $k, first king at ${first.to_u32()} s, kings lost $falls")
+    }
+    }
+    assert true
+}

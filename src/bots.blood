@@ -1,0 +1,147 @@
+/// The bots. They see what a player sees, choose like a player, and press the same one button.
+namespace body
+
+fn G.pick(mut g: G, i: u64) -> u64 {
+    let m = g.men[i]
+    let best = i
+    let top: f32 = -1000.0
+    for j in 0..MEN {
+        let t = g.men[j]
+        if j == i || !t.live { continue }
+        let d = t.p.flat_to(m.p)
+        let s = -d + (if j == m.foe { 3.0 } else { 0.0 })
+        // The king is everybody's business.
+        if t.kind == KING { s += 18.0 + 3.0 * t.prog.to_f32() }
+        if t.st == REST { s += 2.0 }
+        if t.safe > 0.3 { s -= 6.0 }
+        // The person at the keyboard gets a little room.
+        if j == 0 && !g.auto && t.kind != KING { s -= 4.0 }
+        // No crowds round one man, unless he wears the crown.
+        let after: f32 = 0.0
+        for q in 0..MEN { if q != i && g.men[q].live && g.men[q].foe == j { after += 1.0 } }
+        s -= maxf(0.0, after - (if t.kind == KING { 9.0 } else { if j == 0 { 0.0 } else { 1.0 } })) * 4.0
+        if s > top { top = s
+            best = j }
+    }
+    best
+}
+
+/// Is somebody's blow coming this way?
+fn G.danger(g: G, i: u64) -> V3 {
+    let m = g.men[i]
+    for j in 0..MEN {
+        let t = g.men[j]
+        if j == i || !t.live || t.st != WINDUP && t.st != STRIKE { continue }
+        if t.kind == KNIGHT {
+            let at = if t.st == STRIKE { t.to } else { landing(t) }
+            let d = m.p.flat_to(at)
+            if d < 3.8 { return m.p.sub(at).madd(v3(0.01, 0.0, 0.0), 1.0).unit() }
+            continue
+        }
+        let k = t.kind.to_u64()
+        let dir = if t.st == STRIKE { t.dir } else { if t.kind == PAWN || t.kind == KING { v3(std.f32.sin(t.yaw), 0.0, -std.f32.cos(t.yaw)) } else { along(t.kind, t.yaw) } }
+        let off = m.p.sub(t.p)
+        let a = off.dot(dir)
+        if a < -1.0 || a > FAR[k] + 2.0 { continue }
+        let side = off.x * -dir.z + off.z * dir.x
+        if std.f32.abs(side) < WIDE[k] + 0.6 {
+            let s: f32 = if side >= 0.0 { 1.0 } else { -1.0 }
+            return v3(-dir.z * s, 0.0, dir.x * s)
+        }
+    }
+    v3(0.0, 0.0, 0.0)
+}
+
+fn steer(g: G, p: V3, w: V3) -> V3 {
+    // Look a little ahead and slide round stone and the edge.
+    let l = w.length()
+    if l < 0.05 { return w }
+    let d = w.scale(1.0 / l)
+    if clear_run(g, p, d, 2.4) >= 2.4 { return w }
+    for k in 1..=4u32 {
+        for s in 0..2u32 {
+            let a = k.to_f32() * 0.5 * (if s == 0 { 1.0 } else { -1.0 })
+            let (sn, cs) = std.f32.sin_cos(a)
+            let q = v3(d.x * cs - d.z * sn, 0.0, d.x * sn + d.z * cs)
+            if clear_run(g, p, q, 2.4) >= 2.4 { return q.scale(l) }
+        }
+    }
+    d.scale(-l)
+}
+
+pub fn G.head(mut g: G, i: u64, dt: f32) {
+    let m = g.men[i]
+    m.think -= dt
+    if m.think <= 0.0 {
+        m.think = 0.25 + 0.35 * next_rand(mut g.rnd)
+        g.men[i] = m
+        m.foe = g.pick(i)
+        if next_rand(mut g.rnd) < 0.35 { m.side = -m.side }
+        // Now and then a bot sees a blow coming and steps out of the way.
+        m.dodge = if next_rand(mut g.rnd) < 0.25 + 0.6 * m.skill { 1.0 } else { 0.0 }
+    }
+    let t = g.men[m.foe]
+    if m.foe == i || !t.live { m.think = 0.0
+        m.want = v3(0.0, 0.0, 0.0)
+        g.men[i] = m
+        return }
+    let k = m.kind.to_u64()
+    let to = t.p.sub(m.p)
+    let d = hyp(to.x, to.z)
+    // Lead the target by the time the blow needs.
+    let lead = (WIND[k] + 0.22 + LAST[k] * 0.55) * (0.35 + 0.6 * m.skill)
+    let aim = v3(to.x + t.v.x * lead, 0.0, to.z + t.v.z * lead)
+    let dir = aim.unit()
+    let look = std.f32.atan2(dir.x, -dir.z)
+    let rate = 5.5 + 6.0 * m.skill
+    if m.st != STRIKE {
+        m.yaw = m.yaw + clamp(turn(m.yaw, look), -rate * dt, rate * dt)
+        m.pitch = -std.f32.atan2(EYE[k], maxf(aim.length(), 1.0))
+    }
+    let f = v3(to.x / maxf(d, 0.1), 0.0, to.z / maxf(d, 0.1))
+    let r = v3(-f.z, 0.0, f.x)
+    let w = v3(0.0, 0.0, 0.0)
+    let ready = m.st == FREE && m.cool <= 0.0
+    let go = false
+    let off = std.f32.abs(turn(m.yaw, look))
+    if m.kind == PAWN || m.kind == KING {
+        let hit: f32 = if m.kind == PAWN { 3.7 } else { 3.4 }
+        w = f.madd(r, m.side * (if d < 6.0 { 0.45 } else { 0.15 }))
+        if !ready && d < 4.0 { w = f.scale(-0.7).madd(r, m.side) }
+        go = d < hit && off < 0.4
+        if m.kind == KING && d > 9.0 { w = w.scale(0.75) }
+    }
+    if m.kind == KNIGHT {
+        let want: f32 = 6.5
+        w = f.scale(clamp((d - want) * 0.5, -1.0, 1.0)).madd(r, m.side * 0.7)
+        go = d > 2.6 && d < 10.5 && off < 0.25
+    }
+    if m.kind == BISHOP || m.kind == ROOK || m.kind == QUEEN {
+        // Walk until the target lies on one of my lines.
+        let line = along(m.kind, std.f32.atan2(f.x, -f.z))
+        let side = to.x * -line.z + to.z * line.x
+        let ahead = to.dot(line)
+        let across = v3(-line.z, 0.0, line.x)
+        let want: f32 = if m.kind == ROOK { 7.5 } else { 6.0 }
+        w = across.scale(clamp(side * 0.9, -1.0, 1.0)).madd(f, clamp((d - want) * 0.35, -0.8, 0.8)).madd(r, m.side * 0.18)
+        let ok = std.f32.abs(side + (t.v.x * -line.z + t.v.z * line.x) * lead) < WIDE[k] * 0.75
+        go = ok && ahead > 0.0 && ahead < FAR[k] + 0.6
+        if m.kind == BISHOP && clear_run(g, m.p, line, minf(ahead, FAR[k])) < ahead - 1.6 { go = false }
+        // Once the line is right, look down it.
+        if ok && m.st != STRIKE { m.yaw = m.yaw + clamp(turn(m.yaw, std.f32.atan2(line.x, -line.z)), -2.0 * rate * dt, 2.0 * rate * dt) }
+        go = go && along(m.kind, m.yaw).dot(line) > 0.9
+    }
+    if t.safe > 0.25 { go = false
+        w = w.madd(f, -0.8) }
+    let e = g.danger(i)
+    if m.dodge > 0.5 && (e.x != 0.0 || e.z != 0.0) && m.st != WINDUP { w = e.scale(1.0) }
+    let l = w.length()
+    if l > 1.0 { w = w.scale(1.0 / l) }
+    m.want = steer(g, m.p, w)
+    if go && ready && next_rand(mut g.rnd) < dt * (1.0 + 2.6 * m.skill) {
+        m.fire = true
+        // A hand is slower than a rule: bots hold the blow a moment, and the floor shows it.
+        m.wind_x = 0.26 + 0.28 * (1.0 - m.skill)
+    }
+    g.men[i] = m
+}

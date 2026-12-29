@@ -1,0 +1,137 @@
+/// Every sound is worked out here, sample by sample. No recordings.
+namespace body
+
+pub const RATE: f32 = 32000.0
+pub const S_STAB: u32 = 0
+pub const S_BREAK: u32 = 1
+pub const S_SLAM: u32 = 2
+pub const S_DASH: u32 = 3
+pub const S_UP: u32 = 4
+pub const S_CRACK: u32 = 5
+pub const S_BELL: u32 = 6
+pub const S_CLASH: u32 = 7
+pub const S_WIND: u32 = 8
+pub const S_DRUM: u32 = 9
+pub const S_CHARGE: u32 = 10
+pub const S_STEP: u32 = 11
+pub const SOUNDS: u32 = 12
+
+fn tone(ph: f32) -> f32 { std.f32.sin(std.f32.TAU * (ph - std.f32.floor(ph))) }
+
+/// A struck drum: a falling sine and a slap of noise.
+fn thump(t: f32, f: f32, decay: f32) -> f32 {
+    if t < 0.0 { return 0.0 }
+    tone(f * t + f * 0.09 * (1.0 - std.f32.exp(-t * 26.0))) * std.f32.exp(-t * decay)
+}
+
+pub fn synth(kind: u32) -> Vec<f32> {
+    let secs: f32 = match kind {
+        0 => 0.28,
+        1 => 1.3,
+        2 => 1.5,
+        3 => 0.5,
+        4 => 2.2,
+        5 => 0.4,
+        6 => 5.0,
+        7 => 0.9,
+        8 => 8.0,
+        9 => 8.0,
+        10 => 0.9,
+        _ => 0.16,
+    }
+    let n = (secs * RATE).to_u64()
+    let out: Vec<f32> = Vec.with_capacity<f32>(n)
+    let seed: u32 = 7919 + kind * 104729
+    let (lo, lo2, hi, prev) = (0.0f32, 0.0f32, 0.0f32, 0.0f32)
+    // Grains of falling stone.
+    let grain: f32 = 0.0
+    let gf: f32 = 0.0
+    let gt: f32 = 0.0
+    for i in 0..n {
+        let t = i.to_f32() / RATE
+        let w = next_rand(mut seed) * 2.0 - 1.0
+        let u = t / secs
+        let s: f32 = 0.0
+        if kind == S_STAB {
+            let f = 0.10 + 0.35 * std.f32.exp(-t * 14.0)
+            lo += (w - lo) * f
+            lo2 += (lo - lo2) * 0.04
+            s = (lo - lo2) * std.f32.exp(-t * 16.0) * smooth(0.0, 0.03, t) * 1.7
+        }
+        if kind == S_BREAK || kind == S_CRACK {
+            let rate: f32 = if kind == S_BREAK { 95.0 * std.f32.exp(-t * 3.4) } else { 60.0 * std.f32.exp(-t * 12.0) }
+            if next_rand(mut seed) < rate / RATE {
+                grain = 0.35 + 0.65 * next_rand(mut seed)
+                gf = 500.0 + 3400.0 * next_rand(mut seed) * next_rand(mut seed)
+                gt = 0.0
+            }
+            gt += 1.0 / RATE
+            lo += (w - lo) * 0.35
+            let body = (tone(gf * gt) * 0.5 + w * 0.5) * grain * std.f32.exp(-gt * 70.0)
+            s = body * 0.8 + lo * std.f32.exp(-t * 30.0) * 1.4 + thump(t, 78.0, 11.0) * 0.9
+        }
+        if kind == S_SLAM {
+            lo += (w - lo) * 0.09
+            s = thump(t, 46.0, 4.2) * 1.15 + lo * std.f32.exp(-t * 8.0) * 1.8 + w * std.f32.exp(-t * 60.0) * 0.5
+        }
+        if kind == S_DASH {
+            let f = 0.03 + 0.30 * smooth(0.0, 0.25, u) * (1.0 - u)
+            lo += (w - lo) * f
+            lo2 += (lo - lo2) * 0.02
+            s = (lo - lo2) * smooth(0.0, 0.12, u) * (1.0 - u) * 2.0
+        }
+        if kind == S_UP {
+            // An open fifth that swells, like brass in a stone room.
+            let env = smooth(0.0, 0.10, t) * std.f32.exp(-t * 1.7)
+            for k in 1..=7u32 {
+                let q = k.to_f32()
+                let a = 1.0 / q * smooth(0.0, 0.05 * q, t)
+                s += (tone(110.0 * q * t) + tone(165.0 * q * t + 0.2) * 0.8 + tone(220.6 * q * t) * 0.6) * a * 0.17
+            }
+            s = s * env + thump(t, 55.0, 5.0) * 0.8
+        }
+        if kind == S_BELL {
+            for k in 0..6u32 {
+                let q: f32 = match k { 0 => 0.5, 1 => 1.0, 2 => 1.19, 3 => 1.56, 4 => 2.0, _ => 2.74 }
+                s += tone(174.0 * q * t) * std.f32.exp(-t * (0.5 + 0.5 * q)) * 0.24
+            }
+            s += w * std.f32.exp(-t * 50.0) * 0.4
+        }
+        if kind == S_CLASH {
+            for k in 0..5u32 {
+                let q: f32 = match k { 0 => 1.0, 1 => 1.483, 2 => 2.17, 3 => 2.93, _ => 4.11 }
+                s += tone(1240.0 * q * t) * std.f32.exp(-t * (5.0 + 3.0 * q)) * 0.17
+            }
+            s += w * std.f32.exp(-t * 90.0) * 0.7
+        }
+        if kind == S_WIND {
+            let g = 0.5 + 0.5 * tone(t / 8.0) * tone(t / 4.0 + 0.3)
+            lo += (w - lo) * (0.010 + 0.020 * g)
+            lo2 += (lo - lo2) * 0.002
+            s = (lo - lo2) * (0.5 + g) * 2.2 * smooth(0.0, 0.4, t) * smooth(8.0, 7.6, t)
+        }
+        if kind == S_DRUM {
+            // Two bars of low drums at 120 beats a minute, four times over with changes.
+            let step = 0.25f32
+            for k in 0..32u32 {
+                let hit: f32 = match k % 16 { 0 => 1.0, 3 => 0.55, 6 => 0.75, 8 => 0.9, 11 => 0.6, 12 => 0.7, 14 => 0.8, _ => 0.0 }
+                let at = t - k.to_f32() * step
+                if hit > 0.0 && at >= 0.0 && at < 0.9 { s += thump(at, if k % 8 == 0 { 52.0 } else { 74.0 }, 7.0) * hit * 0.62 }
+                if at >= 0.0 && at < 0.12 { s += w * std.f32.exp(-at * 70.0) * (if k % 2 == 1 { 0.10 } else { 0.05 }) }
+            }
+            s += (tone(55.0 * t) + 0.5 * tone(82.5 * t)) * 0.10 * (0.7 + 0.3 * tone(t * 0.5))
+        }
+        if kind == S_CHARGE {
+            lo += (w - lo) * 0.05
+            s = (lo * 2.4 + tone(38.0 * t) * 0.5) * smooth(0.0, 0.15, u) * (1.0 - u) * (0.7 + 0.3 * tone(22.0 * t))
+        }
+        if kind == S_STEP {
+            lo += (w - lo) * 0.16
+            s = lo * std.f32.exp(-t * 42.0) * 1.1 + thump(t, 105.0, 38.0) * 0.4
+        }
+        hi = 0.995 * (hi + s - prev)
+        prev = s
+        out.push(std.f32.tanh(hi * 1.1) * 0.85)
+    }
+    out
+}

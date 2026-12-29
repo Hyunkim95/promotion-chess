@@ -1,0 +1,4 @@
+// Plays whole matches with the stand-in player, no drawing: node match.cjs [count] [react] [err]
+(async () => { const r = await require('./rig.cjs').open(64, 64); const N = +process.argv[2] || 4, sum = [];
+  for (let k = 0; k < N; k++) { r.g.input(3, 0, 0); r.frame(1 / 60); const play = require('./player.cjs').make(r, { react: +process.argv[3] || 0.22, err: +process.argv[4] || 0.05 }); let s, top = 0, dead = 0, was = 1, i = 0, at = {}; for (; i < 60 * 600; i++) { s = play(1 / 60); if (s[0] !== 1) break; if (was && !s[8]) dead++; was = s[8]; if (s[9] > top) { top = s[9]; at[top] = Math.round(s[1]); } r.skip(1 / 60); }
+    r.frame(0.001); sum.push({ secs: Math.round(s[1]), winner: s[2], kills: +r.text[2].split('\t')[6], bestRank: top, reached: JSON.stringify(at), deaths: dead }); } console.table(sum); })();

@@ -1,0 +1,150 @@
+/// Vectors, matrices and a small random source.
+namespace body
+
+@derive(Copy)
+pub struct V3 { x: f32 = 0.0, y: f32 = 0.0, z: f32 = 0.0 }
+
+@inline
+pub fn v3(x: f32, y: f32, z: f32) -> V3 { V3 { x, y, z } }
+@inline
+pub fn V3.add(a: V3, b: V3) -> V3 { v3(a.x + b.x, a.y + b.y, a.z + b.z) }
+@inline
+pub fn V3.sub(a: V3, b: V3) -> V3 { v3(a.x - b.x, a.y - b.y, a.z - b.z) }
+@inline
+pub fn V3.scale(a: V3, k: f32) -> V3 { v3(a.x * k, a.y * k, a.z * k) }
+/// a + b * k
+@inline
+pub fn V3.madd(a: V3, b: V3, k: f32) -> V3 { v3(a.x + b.x * k, a.y + b.y * k, a.z + b.z * k) }
+@inline
+pub fn V3.dot(a: V3, b: V3) -> f32 { a.x * b.x + a.y * b.y + a.z * b.z }
+pub fn V3.cross(a: V3, b: V3) -> V3 { v3(a.y * b.z - a.z * b.y, a.z * b.x - a.x * b.z, a.x * b.y - a.y * b.x) }
+@inline
+pub fn V3.length(a: V3) -> f32 { std.f32.sqrt(a.dot(a)) }
+pub fn V3.unit(a: V3) -> V3 {
+    let l = a.length()
+    if l < 0.000001 { v3(0.0, 1.0, 0.0) } else { a.scale(1.0 / l) }
+}
+pub fn V3.mix(a: V3, b: V3, t: f32) -> V3 { a.madd(b.sub(a), t) }
+/// Distance on the floor, height ignored.
+pub fn V3.flat_to(a: V3, b: V3) -> f32 { hyp(a.x - b.x, a.z - b.z) }
+
+@inline
+pub fn hyp(x: f32, y: f32) -> f32 { std.f32.sqrt(x * x + y * y) }
+@inline
+pub fn clamp(x: f32, lo: f32, hi: f32) -> f32 { if x < lo { lo } else { if x > hi { hi } else { x } } }
+@inline
+pub fn sat(x: f32) -> f32 { clamp(x, 0.0, 1.0) }
+@inline
+pub fn mixf(a: f32, b: f32, t: f32) -> f32 { a + (b - a) * t }
+@inline
+pub fn minf(a: f32, b: f32) -> f32 { if a < b { a } else { b } }
+@inline
+pub fn maxf(a: f32, b: f32) -> f32 { if a > b { a } else { b } }
+pub fn smooth(a: f32, b: f32, x: f32) -> f32 {
+    let t = sat((x - a) / (b - a))
+    t * t * (3.0 - 2.0 * t)
+}
+/// Frame-rate independent easing toward a target.
+pub fn ease(a: f32, b: f32, rate: f32, dt: f32) -> f32 { mixf(a, b, 1.0 - std.f32.exp(-rate * dt)) }
+/// Smallest signed turn from a to b, in radians.
+pub fn turn(a: f32, b: f32) -> f32 {
+    let d = b - a
+    d - std.f32.TAU * std.f32.floor(d / std.f32.TAU + 0.5)
+}
+
+/// Column-major 4 by 4 matrix.
+@derive(Copy)
+pub struct M4 { m: [f32; 16] }
+
+pub fn M4.mul(a: M4, b: M4) -> M4 {
+    let r: [f32; 16] = [0.0; 16]
+    for c in 0..4u64 {
+        for i in 0..4u64 {
+            r[c * 4 + i] = a.m[i] * b.m[c * 4] + a.m[4 + i] * b.m[c * 4 + 1] + a.m[8 + i] * b.m[c * 4 + 2] + a.m[12 + i] * b.m[c * 4 + 3]
+        }
+    }
+    M4 { m: r }
+}
+
+pub fn perspective(fov_y: f32, aspect: f32, near: f32, far: f32) -> M4 {
+    let f = 1.0 / std.f32.tan(fov_y * 0.5)
+    let k = 1.0 / (near - far)
+    M4 { m: [f / aspect, 0.0, 0.0, 0.0, 0.0, f, 0.0, 0.0, 0.0, 0.0, (far + near) * k, -1.0, 0.0, 0.0, 2.0 * far * near * k, 0.0] }
+}
+
+pub fn ortho(w: f32, h: f32, near: f32, far: f32) -> M4 {
+    let k = 1.0 / (near - far)
+    M4 { m: [1.0 / w, 0.0, 0.0, 0.0, 0.0, 1.0 / h, 0.0, 0.0, 0.0, 0.0, 2.0 * k, 0.0, 0.0, 0.0, (far + near) * k, 1.0] }
+}
+
+/// World to camera, from the camera's own axes.
+pub fn view_of(eye: V3, r: V3, u: V3, f: V3) -> M4 {
+    M4 { m: [r.x, u.x, -f.x, 0.0, r.y, u.y, -f.y, 0.0, r.z, u.z, -f.z, 0.0, -r.dot(eye), -u.dot(eye), f.dot(eye), 1.0] }
+}
+
+/// xorshift32
+@overflow(wrap)
+pub fn next_rand(mut s: u32) -> f32 {
+    s = s ^ (s << 13)
+    s = s ^ (s >> 17)
+    s = s ^ (s << 5)
+    (s >> 8).to_f32() / 16777216.0
+}
+
+@overflow(wrap)
+pub fn hash3(x: i32, y: i32, z: i32) -> f32 {
+    let h: u32 = (x * 374761393 + y * 668265263 + z * 1274126177).to_u32()
+    h = (h ^ (h >> 13)) * 1274126177
+    h = h ^ (h >> 16)
+    (h >> 8).to_f32() / 16777216.0
+}
+
+/// Smooth 3D value noise in 0..1.
+pub fn noise3(p: V3) -> f32 {
+    let fx = std.f32.floor(p.x)
+    let fy = std.f32.floor(p.y)
+    let fz = std.f32.floor(p.z)
+    let (ix, iy, iz) = (fx.to_i32(), fy.to_i32(), fz.to_i32())
+    let ux = smooth(0.0, 1.0, p.x - fx)
+    let uy = smooth(0.0, 1.0, p.y - fy)
+    let uz = smooth(0.0, 1.0, p.z - fz)
+    let a = mixf(mixf(hash3(ix, iy, iz), hash3(ix + 1, iy, iz), ux), mixf(hash3(ix, iy + 1, iz), hash3(ix + 1, iy + 1, iz), ux), uy)
+    let b = mixf(mixf(hash3(ix, iy, iz + 1), hash3(ix + 1, iy, iz + 1), ux), mixf(hash3(ix, iy + 1, iz + 1), hash3(ix + 1, iy + 1, iz + 1), ux), uy)
+    mixf(a, b, uz)
+}
+
+/// Where a marker for something goes on the screen. `at` is right, up and ahead of the camera; `tx`, `ty` are the
+/// half-widths of the view at one metre. Gives x and y from 0 to 1 and whether the thing itself is in view.
+/// Out of view, the marker sits on the edge on the side to turn to, and at the bottom for something right behind.
+pub fn mark(at: V3, tx: f32, ty: f32) -> (f32, f32, bool) {
+    let (px, py) = (at.x / tx, at.y / ty)
+    if at.z > 0.2 {
+        let (x, y) = (px / at.z, py / at.z)
+        if std.f32.abs(x) < 0.90 && y < 0.80 && y > -0.62 { return (0.5 + x * 0.5, 0.5 - y * 0.5, true) }
+    }
+    if at.z < 0.0 { py = at.z * 0.8 / ty }
+    let up = if py > 0.0 { 0.74f32 } else { 0.56f32 }
+    let k = minf(0.90 / maxf(std.f32.abs(px), 0.0001), up / maxf(std.f32.abs(py), 0.0001))
+    (0.5 + px * k * 0.5, 0.5 - py * k * 0.5, false)
+}
+
+test "markers point the way to turn" {
+    let (x, y, seen) = mark(v3(0.0, 0.0, 10.0), 1.0, 0.6)
+    assert seen && std.f32.abs(x - 0.5) < 0.001 && std.f32.abs(y - 0.5) < 0.001
+    let (r, _, r_seen) = mark(v3(10.0, 0.0, 1.0), 1.0, 0.6)
+    assert !r_seen && r > 0.94
+    let (l, _, l_seen) = mark(v3(-10.0, 0.0, -1.0), 1.0, 0.6)
+    assert !l_seen && l < 0.06
+    let (bx, by, b_seen) = mark(v3(0.01, 0.0, -8.0), 1.0, 0.6)
+    assert !b_seen && by > 0.75 && std.f32.abs(bx - 0.5) < 0.02
+    for i in 0..64u32 {
+        let (s, c) = std.f32.sin_cos(i.to_f32() * 0.1)
+        let (x2, y2, _) = mark(v3(s * 9.0, -1.0, c * 9.0), 1.0, 0.6)
+        assert x2 >= 0.0 && x2 <= 1.0 && y2 >= 0.0 && y2 <= 1.0
+    }
+}
+
+test "turn takes the short way round" {
+    assert std.f32.abs(turn(3.0, -3.0) - 0.283185) < 0.001
+    assert std.f32.abs(turn(0.1, 0.4) - 0.3) < 0.001
+}

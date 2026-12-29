@@ -1,0 +1,81 @@
+/// The doors between the page and the game.
+namespace body
+
+@export("bc_new")
+pub fn bc_new() -> u64 { std.hot.box_new(R.new()) }
+
+/// Does one step of the start-up. 1000 means ready.
+@export("bc_load")
+pub fn bc_load(h: u64) -> u32 needs { Js } {
+    let r = std.hot.box_take<R>(h)
+    let n = r.load()
+    std.hot.box_put(h, move r)
+    n
+}
+
+@export("bc_frame")
+pub fn bc_frame(h: u64, dt: f32, wide: u32, high: u32) needs { Js } {
+    let r = std.hot.box_take<R>(h)
+    let left = clamp(dt, 0.0, 0.1)
+    // Small steps keep blows honest at low frame rates.
+    while left > 0.0001 {
+        let s = minf(left, 1.0 / 60.0)
+        r.game.tick(s)
+        left -= s
+    }
+    r.paint(clamp(dt, 0.001, 0.1), wide, high)
+    std.hot.box_put(h, move r)
+}
+
+/// Moves time without drawing. Only the test rig uses it.
+@export("bc_skip")
+pub fn bc_skip(h: u64, dt: f32) {
+    let r = std.hot.box_take<R>(h)
+    r.game.tick(dt)
+    r.game.noises.clear()
+    std.hot.box_put(h, move r)
+}
+
+/// 0 look, 1 walk, 2 attack, 3 start, 4 jump, 5 back to the title, 6 let a bot play my part
+@export("bc_input")
+pub fn bc_input(h: u64, kind: u32, x: f32, y: f32) {
+    let r = std.hot.box_take<R>(h)
+    if kind == 0 && r.game.mode == 1 && r.game.men[0].live {
+        let m = r.game.men[0]
+        let k: f32 = if m.st == STRIKE && m.kind != KNIGHT { 0.4 } else { 1.0 }
+        r.game.men[0].yaw = m.yaw + x * k
+        r.game.men[0].pitch = clamp(m.pitch - y * k, -1.35, 1.2)
+    }
+    if kind == 1 { r.game.mx = x
+        r.game.my = y }
+    if kind == 2 { r.game.held = x > 0.5
+        if x > 0.5 { r.game.press = 0.18 } }
+    if kind == 3 { r.game.auto = false
+        r.game.start() }
+    if kind == 4 { r.game.men[0].hop = true }
+    if kind == 5 { r.game.mode = 0 }
+    // Test rig only: stand at a given rank.
+    if kind == 7 { r.game.men[0].kind = x.to_u32()
+        r.game.men[0].hp = HP[x.to_u64()]
+        r.game.men[0].prog = y.to_u32()
+        r.game.dirty = true }
+    if kind == 6 { r.game.auto = x > 0.5 }
+    std.hot.box_put(h, move r)
+}
+
+/// For tests: what every man is doing. Eight numbers each, after eight about the match.
+@export("bc_probe")
+pub fn bc_probe(h: u64, mut out: [f32]) {
+    let r = std.hot.box_take<R>(h)
+    let g = r.game
+    let head: [f32; 8] = [g.mode.to_f32(), g.clock, g.winner.to_f32(), g.shards.len().to_f32(), g.puffs.len().to_f32(), g.eye.y, g.slow, g.freeze]
+    for i in 0..8u64 { out[i] = head[i] }
+    for i in 0..MEN {
+        let m = g.men[i]
+        let q: [f32; 8] = [if m.live { 1.0 } else { 0.0 }, m.kind.to_f32(), m.p.x, m.p.z, m.yaw, m.st.to_f32(), m.prog.to_f32(), m.safe]
+        for j in 0..8u64 { out[8 + i * 8 + j] = q[j] }
+    }
+    std.hot.box_put(h, move r)
+}
+
+pub fn root(x: u32) -> u32 { x }
