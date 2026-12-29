@@ -1125,6 +1125,8 @@ fn R.sounds(mut r: R, look: Axes) needs { Js } {
         let (from, to) = (r.game.told, r.game.recall())
         r.game.noises.clear()
         if from > 0.0 { for h in r.game.heard {
+            // Warnings are for the living.
+            if h.n.id == S_TELL || h.n.id == S_TELL_ROOK { continue }
             if h.t > from && h.t <= to { let n = h.n
                 if h.t > r.game.blow_at { n.rate *= 0.72 }
                 r.game.noises.push(n) }
