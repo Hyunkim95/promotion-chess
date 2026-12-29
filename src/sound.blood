@@ -1,4 +1,6 @@
-/// Every sound is worked out here, sample by sample. No recordings.
+/// The sounds that sing: rank up, the bell, the win, the warnings, old stone settling. Worked out here, sample by sample.
+/// Struck stone and steel are sums of fading partials; air is noise through moving filters. Music is in music.blood.
+/// The blows, steps and breaks are recordings, in web/hits.json; this file only gives them their numbers.
 namespace body
 
 pub const RATE: f32 = 32000.0
@@ -10,8 +12,8 @@ pub const S_UP: u32 = 4
 pub const S_CRACK: u32 = 5
 pub const S_BELL: u32 = 6
 pub const S_CLASH: u32 = 7
-pub const S_WIND: u32 = 8
-pub const S_DRUM: u32 = 9
+pub const S_SMASH: u32 = 8
+pub const S_FALL: u32 = 9
 pub const S_CHARGE: u32 = 10
 pub const S_STEP: u32 = 11
 pub const S_TELL: u32 = 12
@@ -19,156 +21,357 @@ pub const S_PARRY: u32 = 13
 pub const S_DODGE: u32 = 14
 pub const S_ROLL: u32 = 15
 pub const S_MISS: u32 = 16
-pub const SOUNDS: u32 = 17
+pub const S_LEAP: u32 = 17
+pub const S_QUEEN: u32 = 18
+pub const S_SWEEP: u32 = 19
+pub const S_TELL_ROOK: u32 = 20
+pub const S_GUARD: u32 = 21
+pub const S_DEATH: u32 = 22
+pub const S_WIN: u32 = 23
+pub const S_SETTLE: u32 = 24
+/// A second take, so that nothing repeats like a machine. Steps have three light ones and one heavy.
+pub const S_BREAK2: u32 = 25
+pub const S_STEP2: u32 = 26
+pub const S_STEP3: u32 = 27
+pub const S_TREAD: u32 = 28
+/// A tower going down.
+pub const S_BREAK_BIG: u32 = 31
+/// For the killer's replay and for coming back: the colour leaving, one tick of the countdown, the pieces flying together.
+pub const S_DRAIN: u32 = 33
+pub const S_TICK: u32 = 34
+pub const S_REJOIN: u32 = 35
+/// The ones worked out here.
+pub const MADE: [u32; 6] = [S_UP, S_BELL, S_TELL, S_TELL_ROOK, S_WIN, S_SETTLE]
 
-fn tone(ph: f32) -> f32 { std.f32.sin(std.f32.TAU * (ph - std.f32.floor(ph))) }
+@inline
+pub fn tone(ph: f32) -> f32 { std.f32.sin(std.f32.TAU * (ph - std.f32.floor(ph))) }
 
-/// A struck drum: a falling sine and a slap of noise.
-fn thump(t: f32, f: f32, decay: f32) -> f32 {
-    if t < 0.0 { return 0.0 }
-    tone(f * t + f * 0.09 * (1.0 - std.f32.exp(-t * 26.0))) * std.f32.exp(-t * decay)
+/// A partial that rings and fades. `fall` is how fast: 9 is gone in a second.
+fn ring(mut o: Vec<f32>, at: f32, f: f32, amp: f32, fall: f32) {
+    if f > RATE * 0.46 || at < 0.0 { return }
+    let n = o.len()
+    let i = (at * RATE).to_u64()
+    let (s, c) = std.f32.sin_cos(std.f32.TAU * f / RATE)
+    let k = std.f32.exp(-fall / RATE)
+    s *= k
+    c *= k
+    let (x, y) = (amp, 0.0f32)
+    let end = i + (8.0 / fall * RATE).to_u64()
+    if end > n { end = n }
+    while i < end {
+        o[i] += y
+        let z = x * c - y * s
+        y = x * s + y * c
+        x = z
+        i += 1
+    }
+}
+
+/// A low body blow: a tone that drops from f0 to f1.
+fn thud(mut o: Vec<f32>, at: f32, f0: f32, f1: f32, bend: f32, fall: f32, amp: f32) {
+    let n = o.len()
+    let i = (maxf(at, 0.0) * RATE).to_u64()
+    let end = i + (7.0 / fall * RATE).to_u64()
+    if end > n { end = n }
+    let ph: f32 = 0.0
+    let drop: f32 = f0 - f1
+    let kd = std.f32.exp(-bend / RATE)
+    let a = amp
+    let ka = std.f32.exp(-fall / RATE)
+    while i < end {
+        o[i] += std.f32.tanh(tone(ph) * 1.8) * a
+        ph += (f1 + drop) / RATE
+        ph -= std.f32.floor(ph)
+        drop *= kd
+        a *= ka
+        i += 1
+    }
+}
+
+/// Two-pole filter that can be moved while it runs.
+struct Svf { a: f32 = 0.0, b: f32 = 0.0 }
+
+/// Band of a signal around f; q is how narrow.
+@inline
+fn Svf.band(mut s: Svf, x: f32, g: f32, k: f32) -> f32 {
+    let a1 = 1.0 / (1.0 + g * (g + k))
+    let v3 = x - s.b
+    let v1 = a1 * s.a + a1 * g * v3
+    let v2 = s.b + g * v1
+    s.a = 2.0 * v1 - s.a
+    s.b = 2.0 * v2 - s.b
+    v1 * k
+}
+@inline
+fn warp(f: f32, sr: f32) -> f32 { std.f32.tan(std.f32.PI * minf(f, sr * 0.45) / sr) }
+
+/// A burst of noise between two pitches: quick to rise, then falling away.
+fn hiss(mut o: Vec<f32>, at: f32, lo: f32, hi: f32, rise: f32, fall: f32, amp: f32, start: u32) {
+    let seed = start
+    let n = o.len()
+    let i = (maxf(at, 0.0) * RATE).to_u64()
+    let end = i + ((rise + 7.0 / fall) * RATE).to_u64()
+    if end > n { end = n }
+    let ka = 1.0 - std.f32.exp(-std.f32.TAU * hi / RATE)
+    let kb = 1.0 - std.f32.exp(-std.f32.TAU * lo / RATE)
+    let (a, b, c) = (0.0f32, 0.0f32, 0.0f32)
+    let t: f32 = 0.0
+    while i < end {
+        let w = next_rand(mut seed) * 2.0 - 1.0
+        a += (w - a) * ka
+        c += (a - c) * ka
+        b += (c - b) * kb
+        let e = if t < rise { t / rise } else { std.f32.exp(-(t - rise) * fall) }
+        o[i] += (c - b) * e * amp
+        t += 1.0 / RATE
+        i += 1
+    }
+}
+
+/// Air cut by something fast: a band of noise that climbs from f0 to f1 and drops to f2. `mid` is when it passes.
+fn swish(mut o: Vec<f32>, at: f32, secs: f32, f0: f32, f1: f32, f2: f32, mid: f32, k: f32, amp: f32, start: u32) {
+    let seed = start
+    let n = o.len()
+    let i = (maxf(at, 0.0) * RATE).to_u64()
+    let m = (secs * RATE).to_u64()
+    let (p, q) = (Svf {}, Svf {})
+    let g: f32 = 0.0
+    let e: f32 = 0.0
+    let (c, d, top) = (0.0f32, 0.0f32, 0.0f32)
+    for j in 0..m {
+        if i + j >= n { return }
+        if j % 16 == 0 {
+            let u = j.to_f32() / m.to_f32()
+            let f = if u < mid { f0 * std.f32.exp(std.f32.ln(f1 / f0) * smooth(0.0, mid, u)) } else { f1 * std.f32.exp(std.f32.ln(f2 / f1) * smooth(mid, 1.0, u)) }
+            g = warp(f, RATE)
+            top = 1.0 - std.f32.exp(-std.f32.TAU * f * 1.5 / RATE)
+            let r = if u < mid { u / mid } else { (1.0 - u) / (1.0 - mid) }
+            e = r * r * amp
+        }
+        let w = next_rand(mut seed) * 2.0 - 1.0
+        c += (p.band(w, g, k) + 0.4 * q.band(w, minf(g * 2.1, 3.0), k) - c) * top
+        d += (c - d) * top
+        o[i + j] += d * e * 2.4
+    }
+}
+
+const PLATE: [f32; 12] = [1.0, 1.594, 2.136, 2.296, 2.653, 2.918, 3.156, 3.501, 3.600, 4.060, 4.601, 5.131]
+
+/// Marble struck: many short partials, the big ones lower and longer. size 1 is a man-high block.
+fn marble(mut o: Vec<f32>, at: f32, size: f32, amp: f32, start: u32) {
+    let seed = start
+    let f0 = 310.0 / size
+    for k in 0..12u64 {
+        let f = f0 * PLATE[k] * (0.94 + 0.12 * next_rand(mut seed))
+        let a = amp * (0.5 + 0.5 * next_rand(mut seed)) / (1.0 + 0.22 * k.to_f32()) * 0.42
+        ring(mut o, at, f, a, (20.0 + f * 0.020) / std.f32.sqrt(size))
+        ring(mut o, at, f * 2.76, a * 0.40, (34.0 + f * 0.05) / std.f32.sqrt(size))
+    }
+    hiss(mut o, at, 1100.0, 9000.0, 0.0006, 130.0, amp * 1.5, seed + 5)
+}
+
+/// A chip of stone meeting the floor.
+fn chip(mut o: Vec<f32>, at: f32, f: f32, amp: f32, start: u32) {
+    let seed = start
+    ring(mut o, at, f, amp, 70.0 + f * 0.018)
+    ring(mut o, at, f * (1.66 + 0.1 * next_rand(mut seed)), amp * 0.7, 90.0 + f * 0.03)
+    ring(mut o, at, f * (2.7 + 0.2 * next_rand(mut seed)), amp * 0.45, 130.0 + f * 0.04)
+}
+
+/// Broken pieces landing, each with a few bounces that come quicker and softer.
+fn rubble_fall(mut o: Vec<f32>, at: f32, secs: f32, count: u32, size: f32, amp: f32, start: u32) {
+    let seed = start
+    for n in 0..count {
+        let u = next_rand(mut seed)
+        let t = at + secs * u * (0.35 + 0.65 * u)
+        let r = next_rand(mut seed)
+        let f = (420.0 + 4200.0 * r * r) / size
+        let a = amp * (0.30 + 0.70 * next_rand(mut seed)) * (1.0 - 0.6 * u) / (0.7 + r)
+        let gap = 0.07 + 0.13 * next_rand(mut seed)
+        for b in 0..4u32 {
+            chip(mut o, t, f * (0.97 + 0.06 * next_rand(mut seed)), a, seed + b)
+            t += gap
+            gap *= 0.62
+            a *= 0.48
+        }
+    }
+}
+
+/// Stone dragged over stone: it sticks and slips, and the body answers.
+fn grind(mut o: Vec<f32>, at: f32, secs: f32, f: f32, rough: f32, mid: f32, amp: f32, start: u32) {
+    let seed = start
+    let n = o.len()
+    let i = (maxf(at, 0.0) * RATE).to_u64()
+    let m = (secs * RATE).to_u64()
+    let (a, b, c) = (Svf {}, Svf {}, Svf {})
+    let (ga, gb, gc) = (warp(f, RATE), warp(f * 1.83, RATE), warp(f * 3.9, RATE))
+    let push: f32 = 0.0
+    let next: f32 = 0.0
+    let lo: f32 = 0.0
+    for j in 0..m {
+        if i + j >= n { return }
+        let u = j.to_f32() / m.to_f32()
+        next -= 1.0
+        if next <= 0.0 {
+            next = RATE / (rough * (0.45 + 1.1 * next_rand(mut seed)))
+            push = 0.5 + 0.5 * next_rand(mut seed)
+        }
+        push *= 0.988
+        let w = next_rand(mut seed) * 2.0 - 1.0
+        lo += (w - lo) * 0.35
+        let x = lo * (push * 1.6 + 0.12)
+        let e = if u < mid { smooth(0.0, mid, u) } else { smooth(1.0, mid, u) }
+        o[i + j] += (a.band(x, ga, 0.22) * 2.4 + b.band(x, gb, 0.20) * 1.7 + c.band(x, gc, 0.30) * 1.0) * e * amp
+    }
+}
+
+/// Steel: a bar's partials with a crowd of others between them, each doubled so that it shimmers.
+fn steel(mut o: Vec<f32>, at: f32, f0: f32, count: u32, amp: f32, fall: f32, start: u32) {
+    let seed = start
+    for k in 0..count {
+        let q = 1.0 + k.to_f32() * 0.61 + 0.33 * next_rand(mut seed) + 0.030 * (k * k).to_f32()
+        if k == 0 { q = 1.0 }
+        let a = amp * (0.45 + 0.55 * next_rand(mut seed)) / (1.0 + 0.16 * k.to_f32())
+        let d = fall * (0.55 + 0.20 * q)
+        ring(mut o, at, f0 * q, a * 0.6, d)
+        ring(mut o, at, f0 * q * (1.0015 + 0.0040 * next_rand(mut seed)), a * 0.5, d * 1.15)
+    }
+}
+
+/// A cast bell: hum, prime, minor third, fifth, octave and the rest.
+fn bell(mut o: Vec<f32>, at: f32, f: f32, amp: f32, fall: f32) {
+    let Q: [f32; 9] = [0.5, 1.0, 1.189, 1.5, 2.0, 2.52, 3.01, 4.16, 5.43]
+    let A: [f32; 9] = [0.75, 0.70, 0.85, 0.35, 1.0, 0.45, 0.40, 0.26, 0.16]
+    let D: [f32; 9] = [0.30, 0.55, 0.60, 0.95, 1.0, 1.7, 2.3, 3.6, 5.5]
+    for k in 0..9u64 {
+        ring(mut o, at, f * Q[k], amp * A[k] * 0.6, fall * D[k])
+        ring(mut o, at, f * Q[k] * 1.0022 + 0.25, amp * A[k] * 0.45, fall * D[k] * 1.1)
+    }
+}
+
+/// Voices or horns held on one note: a few saws, slightly apart, with their top taken off.
+fn held(mut o: Vec<f32>, at: f32, secs: f32, f: f32, amp: f32, rise: f32, fall: f32, bright: f32, start: u32) {
+    let seed = start
+    let n = o.len()
+    for v in 0..4u32 {
+        let i = (at * RATE).to_u64()
+        let m = (secs * RATE).to_u64()
+        let step = f * (1.0 + (v.to_f32() - 1.5) * 0.0042) / RATE
+        let ph = next_rand(mut seed)
+        let (a, b) = (0.0f32, 0.0f32)
+        let (e, k) = (0.0f32, 0.0f32)
+        for j in 0..m {
+            if i + j >= n { break }
+            if j % 16 == 0 {
+                let t = j.to_f32() / RATE
+                e = smooth(0.0, rise, t) * std.f32.exp(-maxf(0.0, t - rise) * fall) * smooth(secs, secs * 0.7, t)
+                k = 1.0 - std.f32.exp(-std.f32.TAU * (f * 1.2 + bright * e) / RATE)
+            }
+            ph += step
+            if ph >= 1.0 { ph -= 1.0 }
+            a += (ph * 2.0 - 1.0 - a) * k
+            b += (a - b) * k
+            o[i + j] += b * e * amp * 0.4
+        }
+    }
+}
+
+/// Takes out anything too low to hear, rounds the peaks and sets the level.
+fn finish(mut o: Vec<f32>, drive: f32, peak: f32, low: f32) {
+    let k = std.f32.exp(-std.f32.TAU * low / RATE)
+    let (h, prev, top) = (0.0f32, 0.0f32, 0.0001f32)
+    for i in 0..o.len() {
+        let x = o[i]
+        h = k * (h + x - prev)
+        prev = x
+        o[i] = h
+        top = maxf(top, std.f32.abs(h))
+    }
+    let g = drive / top
+    let z = peak / std.f32.tanh(drive)
+    let n = o.len()
+    let tail: u64 = 800
+    for i in 0..n {
+        let x = std.f32.tanh(o[i] * g) * z
+        if i + tail > n { x *= (n - i).to_f32() / tail.to_f32() }
+        o[i] = x
+    }
 }
 
 pub fn synth(kind: u32) -> Vec<f32> {
     let secs: f32 = match kind {
-        0 => 0.28,
-        1 => 1.3,
-        2 => 1.5,
-        3 => 0.5,
-        4 => 2.2,
-        5 => 0.4,
-        6 => 5.0,
-        7 => 0.9,
-        8 => 8.0,
-        9 => 8.0,
-        10 => 0.9,
-        12 => 0.36,
-        13 => 1.5,
-        14 => 0.42,
-        15 => 0.55,
-        16 => 0.30,
-        _ => 0.16,
+        S_UP => 2.4,
+        S_BELL => 6.0,
+        S_TELL => 0.55,
+        S_TELL_ROOK => 0.70,
+        S_WIN => 6.5,
+        _ => 3.2,
     }
-    let n = (secs * RATE).to_u64()
-    let out: Vec<f32> = Vec.with_capacity<f32>(n)
-    let seed: u32 = 7919 + kind * 104729
-    let (lo, lo2, hi, prev) = (0.0f32, 0.0f32, 0.0f32, 0.0f32)
-    // Grains of falling stone.
-    let grain: f32 = 0.0
-    let gf: f32 = 0.0
-    let gt: f32 = 0.0
-    for i in 0..n {
-        let t = i.to_f32() / RATE
-        let w = next_rand(mut seed) * 2.0 - 1.0
-        let u = t / secs
-        let s: f32 = 0.0
-        if kind == S_STAB {
-            let f = 0.10 + 0.35 * std.f32.exp(-t * 14.0)
-            lo += (w - lo) * f
-            lo2 += (lo - lo2) * 0.04
-            s = (lo - lo2) * std.f32.exp(-t * 16.0) * smooth(0.0, 0.03, t) * 1.7
-        }
-        if kind == S_BREAK || kind == S_CRACK {
-            let rate: f32 = if kind == S_BREAK { 95.0 * std.f32.exp(-t * 3.4) } else { 60.0 * std.f32.exp(-t * 12.0) }
-            if next_rand(mut seed) < rate / RATE {
-                grain = 0.35 + 0.65 * next_rand(mut seed)
-                gf = 500.0 + 3400.0 * next_rand(mut seed) * next_rand(mut seed)
-                gt = 0.0
-            }
-            gt += 1.0 / RATE
-            lo += (w - lo) * 0.35
-            let body = (tone(gf * gt) * 0.5 + w * 0.5) * grain * std.f32.exp(-gt * 70.0)
-            s = body * 0.8 + lo * std.f32.exp(-t * 30.0) * 1.4 + thump(t, 78.0, 11.0) * 0.9
-        }
-        if kind == S_SLAM {
-            lo += (w - lo) * 0.09
-            s = thump(t, 46.0, 4.2) * 1.15 + lo * std.f32.exp(-t * 8.0) * 1.8 + w * std.f32.exp(-t * 60.0) * 0.5
-        }
-        if kind == S_DASH {
-            let f = 0.03 + 0.30 * smooth(0.0, 0.25, u) * (1.0 - u)
-            lo += (w - lo) * f
-            lo2 += (lo - lo2) * 0.02
-            s = (lo - lo2) * smooth(0.0, 0.12, u) * (1.0 - u) * 2.0
-        }
-        if kind == S_UP {
-            // An open fifth that swells, like brass in a stone room.
-            let env = smooth(0.0, 0.10, t) * std.f32.exp(-t * 1.7)
-            for k in 1..=7u32 {
-                let q = k.to_f32()
-                let a = 1.0 / q * smooth(0.0, 0.05 * q, t)
-                s += (tone(110.0 * q * t) + tone(165.0 * q * t + 0.2) * 0.8 + tone(220.6 * q * t) * 0.6) * a * 0.17
-            }
-            s = s * env + thump(t, 55.0, 5.0) * 0.8
-        }
-        if kind == S_BELL {
-            for k in 0..6u32 {
-                let q: f32 = match k { 0 => 0.5, 1 => 1.0, 2 => 1.19, 3 => 1.56, 4 => 2.0, _ => 2.74 }
-                s += tone(174.0 * q * t) * std.f32.exp(-t * (0.5 + 0.5 * q)) * 0.24
-            }
-            s += w * std.f32.exp(-t * 50.0) * 0.4
-        }
-        if kind == S_CLASH {
-            for k in 0..5u32 {
-                let q: f32 = match k { 0 => 1.0, 1 => 1.483, 2 => 2.17, 3 => 2.93, _ => 4.11 }
-                s += tone(1240.0 * q * t) * std.f32.exp(-t * (5.0 + 3.0 * q)) * 0.17
-            }
-            s += w * std.f32.exp(-t * 90.0) * 0.7
-        }
-        if kind == S_WIND {
-            let g = 0.5 + 0.5 * tone(t / 8.0) * tone(t / 4.0 + 0.3)
-            lo += (w - lo) * (0.010 + 0.020 * g)
-            lo2 += (lo - lo2) * 0.002
-            s = (lo - lo2) * (0.5 + g) * 2.2 * smooth(0.0, 0.4, t) * smooth(8.0, 7.6, t)
-        }
-        if kind == S_DRUM {
-            // Two bars of low drums at 120 beats a minute, four times over with changes.
-            let step = 0.25f32
-            for k in 0..32u32 {
-                let hit: f32 = match k % 16 { 0 => 1.0, 3 => 0.55, 6 => 0.75, 8 => 0.9, 11 => 0.6, 12 => 0.7, 14 => 0.8, _ => 0.0 }
-                let at = t - k.to_f32() * step
-                if hit > 0.0 && at >= 0.0 && at < 0.9 { s += thump(at, if k % 8 == 0 { 52.0 } else { 74.0 }, 7.0) * hit * 0.62 }
-                if at >= 0.0 && at < 0.12 { s += w * std.f32.exp(-at * 70.0) * (if k % 2 == 1 { 0.10 } else { 0.05 }) }
-            }
-            s += (tone(55.0 * t) + 0.5 * tone(82.5 * t)) * 0.10 * (0.7 + 0.3 * tone(t * 0.5))
-        }
-        if kind == S_CHARGE {
-            lo += (w - lo) * 0.05
-            s = (lo * 2.4 + tone(38.0 * t) * 0.5) * smooth(0.0, 0.15, u) * (1.0 - u) * (0.7 + 0.3 * tone(22.0 * t))
-        }
-        if kind == S_STEP {
-            lo += (w - lo) * 0.16
-            s = lo * std.f32.exp(-t * 42.0) * 1.1 + thump(t, 105.0, 38.0) * 0.4
-        }
-        if kind == S_TELL {
-            // Steel drawn: a thin rising ring.
-            s = (tone(1150.0 * t + 1500.0 * t * t) * 0.34 + tone(2310.0 * t + 2600.0 * t * t) * 0.20 + (w - lo) * 0.16) * smooth(0.0, 0.05, t) * std.f32.exp(-t * 7.5)
-            lo += (w - lo) * 0.5
-        }
-        if kind == S_PARRY {
-            for k in 0..6u32 {
-                let q: f32 = match k { 0 => 1.0, 1 => 1.505, 2 => 2.01, 3 => 2.77, 4 => 4.07, _ => 5.43 }
-                s += tone(784.0 * q * t) * std.f32.exp(-t * (2.2 + 1.7 * q)) * 0.21
-            }
-            s += w * std.f32.exp(-t * 110.0) * 0.9 + thump(t, 92.0, 13.0) * 0.9
-        }
-        if kind == S_DODGE {
-            let f = 0.06 + 0.42 * smooth(0.0, 0.5, u) * (1.0 - u)
-            lo += (w - lo) * f
-            lo2 += (lo - lo2) * 0.05
-            s = (lo - lo2) * smooth(0.0, 0.25, u) * (1.0 - u) * 2.6
-        }
-        if kind == S_ROLL {
-            // Stone going over and over: three knocks and a scrape.
-            lo += (w - lo) * 0.12
-            s = lo * 0.7 * smooth(0.0, 0.1, u) * (1.0 - u) + thump(t, 96.0, 24.0) * 0.8 + thump(t - 0.17, 118.0, 26.0) * 0.65 + thump(t - 0.34, 84.0, 22.0) * 0.8
-        }
-        if kind == S_MISS {
-            lo += (w - lo) * 0.2
-            s = tone(250.0 * t - 230.0 * t * t) * std.f32.exp(-t * 15.0) * 0.5 + lo * std.f32.exp(-t * 30.0) * 0.6
-        }
-        hi = 0.995 * (hi + s - prev)
-        prev = s
-        out.push(std.f32.tanh(hi * 1.1) * 0.85)
+    let o = Vec.filled<f32>((secs * RATE).to_u64(), 0.0)
+    let s: u32 = 7919 + kind * 104729
+    if kind == S_UP {
+        // You grow: stone climbs over stone, then a fifth on D opens under it.
+        grind(mut o, 0.0, 0.50, 180.0, 85.0, 0.8, 1.6, s)
+        grind(mut o, 0.05, 0.45, 520.0, 130.0, 0.85, 1.0, s + 1)
+        swish(mut o, 0.0, 0.50, 200.0, 3000.0, 1400.0, 0.88, 0.6, 0.9, s + 2)
+        thud(mut o, 0.42, 160.0, 36.7, 16.0, 3.6, 1.3)
+        marble(mut o, 0.42, 1.8, 0.9, s + 3)
+        steel(mut o, 0.42, 587.3, 9, 0.05, 3.0, s + 4)
+        held(mut o, 0.40, 2.0, 73.42, 0.55, 0.03, 1.4, 900.0, s + 5)
+        held(mut o, 0.40, 2.0, 110.0, 0.45, 0.04, 1.4, 1100.0, s + 6)
+        held(mut o, 0.40, 2.0, 146.83, 0.42, 0.04, 1.5, 1500.0, s + 7)
+        held(mut o, 0.42, 1.9, 293.66, 0.22, 0.06, 1.6, 1900.0, s + 8)
+        finish(mut o, 1.9, 0.88, 28.0)
     }
-    out
+    if kind == S_BELL {
+        // A great bell somewhere in the ruins: someone wears the crown.
+        bell(mut o, 0.0, 146.83, 0.8, 0.95)
+        bell(mut o, 0.0, 73.42, 0.35, 0.8)
+        hiss(mut o, 0.0, 300.0, 3800.0, 0.001, 38.0, 0.8, s)
+        thud(mut o, 0.0, 130.0, 73.4, 30.0, 6.0, 0.5)
+        finish(mut o, 1.3, 0.84, 30.0)
+    }
+    if kind == S_TELL {
+        // Steel drawn against you. High, rising and alone up there, so that it cuts through everything.
+        steel(mut o, 0.0, 1760.0, 4, 0.16, 6.0, s)
+        let ph: f32 = 0.0
+        let n = o.len()
+        for i in 0..n {
+            let t = i.to_f32() / RATE
+            let f = 1320.0 + 1500.0 * smooth(0.0, 0.42, t)
+            ph += f / RATE
+            ph -= std.f32.floor(ph)
+            let e = smooth(0.0, 0.035, t) * smooth(0.55, 0.34, t)
+            o[i] += (tone(ph) * 0.42 + tone(ph * 2.0) * 0.16 + tone(ph * 3.0) * 0.10) * e * (0.82 + 0.18 * tone(t * 31.0))
+        }
+        swish(mut o, 0.0, 0.46, 1500.0, 5200.0, 6200.0, 0.8, 0.25, 0.7, s + 1)
+        finish(mut o, 1.3, 0.66, 600.0)
+    }
+    if kind == S_TELL_ROOK {
+        // The one blow you can't block: a horn's growl, two notes a half step apart, over grinding stone.
+        held(mut o, 0.0, 0.66, 146.83, 0.8, 0.05, 0.6, 2600.0, s)
+        held(mut o, 0.0, 0.66, 155.56, 0.7, 0.05, 0.6, 2600.0, s + 1)
+        held(mut o, 0.0, 0.66, 293.66, 0.5, 0.08, 0.4, 3200.0, s + 2)
+        grind(mut o, 0.0, 0.66, 700.0, 48.0, 0.6, 1.3, s + 3)
+        finish(mut o, 2.4, 0.74, 90.0)
+    }
+    if kind == S_WIN {
+        // After the last blow, which is a recording: a breath, and then the whole sky in D major.
+        swish(mut o, 0.45, 1.02, 200.0, 5200.0, 3000.0, 0.95, 0.6, 0.6, s + 2)
+        thud(mut o, 1.45, 150.0, 36.7, 12.0, 1.7, 1.5)
+        hiss(mut o, 1.45, 500.0, 9000.0, 0.003, 3.0, 0.5, s + 3)
+        let N: [f32; 9] = [36.71, 73.42, 110.0, 146.83, 220.0, 293.66, 369.99, 440.0, 587.33]
+        let V: [f32; 9] = [0.50, 0.50, 0.42, 0.40, 0.34, 0.30, 0.26, 0.20, 0.17]
+        for k in 0..9u64 { held(mut o, 1.42, 5.0, N[k], V[k], 0.10 + 0.012 * k.to_f32(), 0.42, 1500.0 + 260.0 * k.to_f32(), s + 10 + k.to_u32()) }
+        bell(mut o, 1.45, 293.66, 0.22, 0.9)
+        finish(mut o, 1.9, 0.94, 26.0)
+    }
+    if kind == S_SETTLE {
+        // Old stone gives a little, somewhere behind you.
+        grind(mut o, 0.0, 1.7, 62.0, 9.0, 0.35, 2.4, s)
+        grind(mut o, 0.3, 1.2, 145.0, 15.0, 0.4, 1.2, s + 1)
+        rubble_fall(mut o, 1.0, 1.5, 10, 1.7, 0.10, s + 2)
+        finish(mut o, 1.2, 0.60, 30.0)
+    }
+    o
 }

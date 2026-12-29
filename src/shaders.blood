@@ -272,7 +272,7 @@ void main(){
   else h = vec3(texture(uSrc, 0.5 + c*(1.0 - ca*r2*3.0)).r, texture(uSrc, uv).g, texture(uSrc, 0.5 + c*(1.0 + ca*r2*3.0)).b);
   h += texture(uGlow, uv).rgb*0.16 + texture(uRays, uv).rgb*vec3(1.0,0.72,0.45)*0.85;
   h *= 1.22; h *= 1.0 - 0.48*smoothstep(0.10, 0.85, r2);
-  h = mix(h, vec3(dot(h, vec3(0.3,0.5,0.2)))*vec3(1.0,0.86,0.80), uFx.z);
+  float keep = smoothstep(0.80, 0.94, (h.r - max(h.g, h.b))/max(h.r, 0.02))*smoothstep(0.9, 1.6, h.r); float bw = dot(h, vec3(0.3,0.5,0.2)); bw = mix(bw, bw*bw*1.5 + bw*0.42, 0.55); h = mix(h, vec3(bw) + keep*vec3(h.r*0.8, 0.0, 0.0), uFx.z); h *= 1.0 - 0.45*uFx.z*smoothstep(0.08, 0.7, r2);
   h += vec3(1.0,0.06,0.02)*uFx.y*smoothstep(0.05, 0.65, r2)*0.9 + vec3(1.0,0.66,0.20)*uFx.w*smoothstep(0.12, 0.75, r2)*0.55 + vec3(1.0,0.93,0.80)*uFx2.x;
   vec3 k = aces(h); k = pow(k, vec3(1.0/2.2)); k = mix(k, k*k*(3.0 - 2.0*k), 0.22);
   k += (fract(sin(dot(gl_FragCoord.xy + fract(uTime)*91.7, vec2(12.9898, 78.233)))*43758.5453) - 0.5)*0.028; k *= uFx2.y; o = vec4(k, 1.0);

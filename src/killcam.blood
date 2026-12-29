@@ -1,0 +1,333 @@
+/// The kill cam: the last moments again, from behind the eyes of whoever did it, then a glide down to where the player comes back.
+/// The match keeps a short memory of where everybody was. While the player is dead the memory is played, and the match itself runs on unseen.
+namespace body
+
+/// Memory: this many moments, this far apart in seconds of play.
+const KEPT: u64 = 100
+const APART: f32 = 0.025
+/// The player's time out, in seconds that never slow down: the fall, the cut, the blow again, the glide back.
+pub const OUT: f32 = 4.0
+pub const CUT: f32 = 1.0
+/// The announcer's second drum. The blow lands again with it.
+pub const AGAIN: f32 = 2.18
+pub const GLIDE: f32 = 1.3
+/// The share of the way back at which the last piece is in place and the light bursts.
+const WHOLE: f32 = 0.74
+/// How much play goes by after the blow, slowed down.
+const AFTER: f32 = 0.42
+
+/// A sound kept with its moment.
+@derive(Copy)
+pub struct Heard { t: f32, n: Noise }
+
+/// What the picture shows: 0 the match, 1 the player's own fall, 2 the memory, 3 the way back.
+pub fn G.showing(g: G) -> u32 {
+    if !g.dead || g.mode != 1 { return 0 }
+    let left = g.dead_long - g.dead_t
+    if left <= g.glide { return 3 }
+    if g.dead_t < CUT { 1 } else { 2 }
+}
+
+/// Writes down where everybody is, unless what is there is still to be shown.
+fn G.remember(mut g: G, dt: f32, first_noise: u64) {
+    if g.mode != 1 || g.auto { return }
+    g.age += dt
+    if g.dead && g.age > g.blow_at + AFTER + 0.2 { return }
+    for k in first_noise..g.noises.len() { g.heard.push(Heard { t: g.age, n: g.noises[k] }) }
+    if g.heard.len() > 160 { let from = g.age - 2.4
+        g.heard.retain { h => h.t > from } }
+    if g.age - g.wrote < APART { return }
+    g.wrote = g.age
+    if g.when.len() < KEPT {
+        g.when.push(g.age)
+        for m in g.men { g.were.push(m) }
+        for b in g.blocks { g.stood.push(b.up) }
+    } else {
+        let k = g.next % KEPT
+        g.when[k] = g.age
+        for i in 0..MEN { g.were[k * MEN + i] = g.men[i] }
+        for i in 0..g.blocks.len() { g.stood[k * g.blocks.len() + i] = g.blocks[i].up }
+    }
+    g.next += 1
+}
+
+/// The player has just been hit by man i, who has not been promoted for it yet. `bits` is where his own pieces begin.
+fn G.fall(mut g: G, i: u64, was: u32, bits: u64, dust: u64) {
+    if g.auto || g.mode != 1 { return }
+    g.dead = true
+    g.dead_t = 0.0
+    g.dead_long = OUT
+    g.glide = GLIDE
+    g.blow_at = g.age
+    g.told = 0.0
+    g.fell_at = g.men[0].p
+    g.fell_as = was
+    g.kill_as = g.men[i].kind
+    g.press = 0.0
+    g.cast.clear()
+    g.tip = g.why.clone()
+    g.pieces.clear()
+    for k in bits..g.shards.len() { g.pieces.push(g.shards[k]) }
+    g.smoke.clear()
+    for k in dust..g.puffs.len() { g.smoke.push(g.puffs[k]) }
+}
+
+/// The player has seen enough. Never quicker back than anyone else, and not by a press still meant for the fight.
+pub fn G.skip_cam(mut g: G) {
+    if !g.dead || g.dead_t < CUT + 0.35 || g.showing() == 3 { return }
+    g.glide = maxf(GLIDE, 2.6 - g.dead_t)
+    g.dead_long = g.dead_t + g.glide
+}
+
+/// The moment of play that the memory has reached.
+pub fn G.recall(g: G) -> f32 {
+    let t = g.dead_t - AGAIN
+    g.blow_at + (if t < 0.0 { t } else { minf(AFTER, t * 0.42) })
+}
+
+fn G.dead_tick(mut g: G, real: f32) {
+    if !g.dead { return }
+    if g.mode != 1 { g.dead = false
+        return }
+    let before = g.recall()
+    g.dead_t += real
+    let show = g.showing()
+    if show == 2 {
+        let now = g.recall()
+        if now >= g.blow_at && before < g.blow_at && !g.calm { g.shake = 0.55
+            g.kick = 0.35 }
+        if now > g.blow_at { tumble(mut g.pieces, mut g.smoke, maxf(0.0, now - maxf(before, g.blow_at))) }
+        let first = g.cast.len() == 0
+        g.pose(now)
+        g.aim(if first { 1.0 } else { 1.0 - std.f32.exp(-real * 16.0) })
+    }
+    if show == 3 {
+        if !g.chosen {
+            g.chosen = true
+            g.men[0].spot = g.quiet(0)
+            g.men[0].rising = true
+        }
+        // The same clock that brings the bots back, stretched to fit.
+        let was = g.men[0].back
+        let u = g.home()
+        g.men[0].back = RISE * (1.0 - u)
+        g.gather_light(0, g.men[0].spot, real)
+        if was > RISE * (1.0 - WHOLE) && u >= WHOLE { g.risen(g.men[0].spot, 1.0)
+            if !g.calm { g.flash = 0.30
+                g.shake = 0.45 } }
+    }
+    if g.dead_t >= g.dead_long { g.spawn(0) }
+}
+
+/// Puts everyone in `cast` where they were at moment t.
+fn G.pose(mut g: G, t: f32) {
+    let n = g.when.len()
+    if n < 2 { return }
+    // The two moments on either side.
+    let (a, b, ta, tb) = (0u64, 0u64, -1.0e9f32, 1.0e9f32)
+    let (oldest, first) = (1.0e9f32, 0u64)
+    for k in 0..n {
+        let w = g.when[k]
+        if w <= t && w > ta { ta = w
+            a = k }
+        if w >= t && w < tb { tb = w
+            b = k }
+        if w < oldest { oldest = w
+            first = k }
+    }
+    if ta < -1.0e8 { a = first
+        ta = oldest }
+    if tb > 1.0e8 { b = a
+        tb = ta }
+    let u = if tb > ta { sat((t - ta) / (tb - ta)) } else { 0.0 }
+    let early = g.cast.len() == 0
+    for i in 0..MEN {
+        let (p, q) = (g.were[a * MEN + i], g.were[b * MEN + i])
+        let m = if u < 0.5 { p } else { q }
+        if p.live && q.live && p.p.sub(q.p).length() < 3.0 {
+            m.p = p.p.mix(q.p, u)
+            m.v = p.v.mix(q.v, u)
+            m.yaw = p.yaw + turn(p.yaw, q.yaw) * u
+            m.pitch = mixf(p.pitch, q.pitch, u)
+            m.walk = mixf(p.walk, q.walk, u)
+            if p.st == q.st && q.t >= p.t { m.t = mixf(p.t, q.t, u) }
+        }
+        // The one who did it stays where he was last seen, should he fall in turn, and keeps the rank he did it with.
+        if i == g.killer {
+            if !m.live && !early { m = g.cast[i] }
+            m.kind = g.kill_as
+            m.pop = 0.0
+        }
+        if i == 0 && t >= g.blow_at { m.live = false }
+        if early { g.cast.push(m) } else { g.cast[i] = m }
+    }
+    let w = g.blocks.len()
+    g.walls.clear()
+    for i in 0..w { g.walls.push(mixf(g.stood[a * w + i], g.stood[b * w + i], u)) }
+}
+
+/// The eyes keep this far from the player, stepping back where they must, so that the blow is always in view.
+pub const NEAREST: f32 = 2.5
+
+/// The killer's eyes find the player, smoothly: k of the way there now.
+fn G.aim(mut g: G, k: f32) {
+    if g.cast.len() == 0 { return }
+    let m = g.cast[g.killer]
+    let t = if g.cast[0].live { g.cast[0].p } else { g.fell_at }
+    let eye = m.p.y + EYE[m.kind.to_u64()]
+    let d = t.flat_to(m.p)
+    let (yaw, pitch) = (g.cam_yaw, g.cam_pitch)
+    if d > 0.6 || k > 0.99 {
+        let at = std.f32.atan2(t.x - m.p.x, -(t.z - m.p.z))
+        yaw = g.cam_yaw + turn(g.cam_yaw, at) * k
+        pitch = mixf(g.cam_pitch, clamp(std.f32.atan2(t.y + height(g.fell_as) * 0.62 - eye, maxf(d, NEAREST)), -0.80, 0.25), k)
+    }
+    g.cam_yaw = yaw
+    g.cam_pitch = pitch
+}
+
+/// Whose eyes the picture is seen through.
+pub fn G.me(g: G) -> u64 { if g.filming { g.killer } else { 0 } }
+
+/// Is man i the one the picture is seen through, so that his own body stays out of it?
+pub fn G.mine(g: G, i: u64) -> bool { g.self_of(i) && (g.filming || g.view < 0.35 || g.arm < 1.1) }
+
+pub fn G.self_of(g: G, i: u64) -> bool { i == g.me() && g.mode == 1 && !g.auto }
+
+/// Exchanges the match for the memory, and back again when called a second time.
+pub fn G.swap(mut g: G) {
+    g.filming = !g.filming
+    for i in 0..MEN {
+        let a = g.men[i]
+        g.men[i] = g.cast[i]
+        g.cast[i] = a
+    }
+    for i in 0..g.walls.len() {
+        let u = g.blocks[i].up
+        g.blocks[i].up = g.walls[i]
+        g.walls[i] = u
+    }
+}
+
+/// How far the colour has gone: 0 full, 1 none. It drains with the fall and floods back with the player.
+pub fn G.grey(g: G) -> f32 {
+    if !g.dead { return g.pale }
+    if g.showing() == 3 { return 1.0 - smooth(WHOLE, 1.0, g.home()) }
+    smooth(0.0, 0.40, g.dead_t)
+}
+
+/// How far the way back has come, 0 to 1.
+pub fn G.home(g: G) -> f32 { sat(1.0 - (g.dead_long - g.dead_t) / g.glide) }
+
+/// Sparks run up a man whose pieces are gathering.
+fn G.gather_light(mut g: G, i: u64, at: V3, dt: f32) {
+    if next_rand(mut g.rnd) > dt * (if i == 0 { 90.0 } else { 34.0 }) || g.puffs.len() > 380 { return }
+    let a = next_rand(mut g.rnd) * std.f32.TAU
+    let r = 0.5 + 0.9 * next_rand(mut g.rnd)
+    let (s, c) = std.f32.sin_cos(a)
+    g.puffs.push(Puff { kind: 1.0, p: at.add(v3(c * r, 0.1, s * r)), v: v3(-c * 1.2 - s * 2.0, 5.0 + 3.0 * next_rand(mut g.rnd), -s * 1.2 + c * 2.0), size: 0.03, grow: 0.0, life: 0.5, full: 0.5, r: 14.0, g: 8.0, b: 3.0, a: 1.0, spin: 0.0, drag: 1.0 })
+}
+
+/// The last piece snaps into place.
+fn G.risen(mut g: G, at: V3, k: f32) {
+    let mid = at.add(v3(0.0, 0.9, 0.0))
+    g.sparks(mid, (34.0 * k).to_u32(), 9.0 * k, true)
+    g.flare(mid, 1.5 * k, 0.28, 14.0, 7.0, 2.4)
+    g.dust(at, 10, 5.0, 0.8 * k)
+    g.sound(S_SLAM, at, 0.7 * k, 1.35)
+}
+
+/// The dark between two shots, 1 for none.
+pub fn G.shutter(g: G) -> f32 {
+    if !g.dead { return 1.0 }
+    let w: f32 = if g.calm { 0.20 } else { 0.07 }
+    let back = g.dead_long - g.glide
+    // A calm camera has no flying pieces: the view back fades up from black.
+    if g.calm && g.dead_t >= back { return smooth(0.1, 0.9, g.home()) }
+    let a = std.f32.abs(g.dead_t - CUT) / w
+    let b = std.f32.abs(g.dead_t - back) / w
+    let q = minf(1.0, if g.dead_t < CUT + w || back < CUT { minf(a, b) } else { b })
+    q * q * (3.0 - 2.0 * q)
+}
+
+/// A match with the player just killed by man 1, who has the given rank.
+fn murdered(kind: u32) -> G {
+    let g = G.new()
+    g.start()
+    for i in 2..MEN { g.men[i].live = false
+        g.men[i].back = 999.0 }
+    for b in mut g.blocks { b.up = 0.0
+        b.gone = 999.0 }
+    g.men[0].p = v3(0.0, 0.0, 0.0)
+    g.men[0].safe = 0.0
+    g.men[1].kind = kind
+    g.men[1].safe = 0.0
+    g.men[1].p = v3(0.0, 0.0, 4.0)
+    g.men[1].skill = 0.0
+    for _n in 0..90u32 { g.men[0].safe = 9.0
+        g.men[1].p = v3(0.0, 0.0, 4.0)
+        g.men[1].st = FREE
+        g.men[1].cool = 1.0
+        g.tick(1.0 / 60.0) }
+    g.men[0].safe = 0.0
+    g.strike(1, 0, v3(0.0, 0.0, -1.0))
+    g
+}
+
+test "a kill cam lasts four seconds, a skipped one never less than anyone else's wait" {
+    for skip in [false, true] {
+        let g = murdered(QUEEN)
+        assert g.dead && !g.men[0].live
+        let t: f32 = 0.0
+        while g.dead && t < 9.0 { g.tick(1.0 / 60.0)
+            t += 1.0 / 60.0
+            if skip { g.skip_cam() } }
+        assert g.men[0].live && g.men[0].kind == PAWN && g.men[0].safe > 1.2
+        assert if skip { t > 2.5 && t < 2.8 } else { t > 3.9 && t < 4.1 }
+    }
+}
+
+test "the replay shows the killer at the rank that did it, and the player on their feet until the blow" {
+    let g = murdered(ROOK)
+    // The killer falls too, at once, and comes back a pawn.
+    g.strike(1, 0, v3(0.0, 0.0, 1.0))
+    g.men[1].live = false
+    g.men[1].kind = PAWN
+    g.men[1].back = 2.4
+    let (before, after) = (0u32, 0u32)
+    for _n in 0..300u32 {
+        g.tick(1.0 / 60.0)
+        if g.showing() != 2 { continue }
+        assert g.cast[g.killer].live && g.cast[g.killer].kind == ROOK
+        if g.recall() < g.blow_at { assert g.cast[0].live
+            before += 1 } else { assert !g.cast[0].live
+            after += 1 }
+    }
+    assert before > 50 && after > 15 && g.men[0].live
+}
+
+test "the match can end while the player is out" {
+    let g = murdered(KING)
+    for _n in 0..80u32 { g.tick(1.0 / 60.0) }
+    assert g.showing() == 2
+    g.mode = 2
+    g.winner = 1
+    assert g.showing() == 0
+    g.tick(1.0 / 60.0)
+    assert !g.dead
+}
+
+test "nobody can touch a man whose pieces are still gathering, and he stands up where they gathered" {
+    let g = murdered(PAWN)
+    let seen: u32 = 0
+    for _n in 0..270u32 {
+        let (was, at) = (g.men[0].rising, g.men[0].spot)
+        if was { seen += 1
+            g.men[1].p = at.add(v3(1.0, 0.0, 0.0))
+            g.strike(1, 0, v3(1.0, 0.0, 0.0))
+            assert !g.men[0].live && g.men[0].deaths == 1 }
+        g.tick(1.0 / 60.0)
+        if g.men[0].live && was { assert g.men[0].p.flat_to(at) < 0.9 }
+    }
+    assert seen > 60 && g.men[0].live
+}

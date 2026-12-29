@@ -3,9 +3,9 @@
 <head>
 <meta charset="utf-8">
 <title>Promotion</title>
-<meta name="description" content="Start as a pawn. Kills move you up a rank, and dying sends you back to pawn. A first-person chess battle against bots, in your browser.">
+<meta name="description" content="Start as a pawn. Kills move you up a rank, and dying sends you back to pawn, after a kill cam through your killer's eyes. A first-person chess battle against bots, in your browser.">
 <meta property="og:title" content="Promotion">
-<meta property="og:description" content="Start as a pawn. Kills move you up a rank, and dying sends you back to pawn. A first-person chess battle against bots, in your browser.">
+<meta property="og:description" content="Start as a pawn. Kills move you up a rank, and dying sends you back to pawn, after a kill cam through your killer's eyes. A first-person chess battle against bots, in your browser.">
 <meta property="og:type" content="website">
 <meta property="og:image" content="https://promotion-chess.netlify.app/card.jpg">
 <meta name="twitter:card" content="summary_large_image">
@@ -118,11 +118,26 @@ button:hover{background:#ffdc97}button:focus-visible,select:focus-visible,input:
 #ready div{transition:opacity .15s}#ready .off{opacity:.38}
 #ready em{font-style:normal;color:var(--gold)}
 .tag.reel{color:var(--gold);font-size:17px}
+/* The kill cam: two black bars, whose eyes these are, and the seconds until the player is back. */
+#film{position:absolute;inset:0;visibility:hidden;--bt:max(64px,9.5vh);--bb:max(76px,12vh)}
+#hud.out>*{visibility:hidden}#hud.out #tags *,#hud.out .king,#hud.out #pad *{visibility:hidden}#hud.out #call.on,#hud.out #bPause,#hud.out #bPause *{visibility:visible}
+#hud.film #film,#hud.film #bSkip,#hud.film #bSkip *{visibility:visible}#hud.back #bSkip,#hud.back #bSkip *,#hud.back #who{visibility:hidden}
+#film::before,#film::after{content:"";position:absolute;left:0;right:0;background:#070605}#film::before{top:0;height:var(--bt)}#film::after{bottom:0;height:var(--bb)}
+#hud.film #film::before,#hud.film #film::after{animation:rise0 .16s}
+#lab{position:absolute;z-index:1;left:28px;top:0;height:var(--bt);display:flex;align-items:center;gap:12px;font-size:30px;white-space:nowrap}#lab .ic{width:34px;height:34px;color:var(--red)}
+#who{position:absolute;z-index:1;left:28px;bottom:0;height:var(--bb);display:flex;align-items:center;gap:14px;white-space:nowrap;text-shadow:none}
+#who b{width:56px;height:56px;flex:none;border-radius:50%;border:3px solid var(--sw,#fff);background:#1d1713;display:flex;align-items:center;justify-content:center;font-weight:400;font-size:36px;line-height:1}
+#who span{display:block}#who .big{font-size:28px;margin-bottom:5px}#who p{font-size:16px;color:#d9d2c6}
+#num{position:absolute;right:6vw;top:50%;width:1.2em;margin-top:-.62em;text-align:center;font-size:min(30vh,19vw);color:#fff;-webkit-text-stroke:.06em #070605;paint-order:stroke fill;text-shadow:0 .03em 0 #000,0 0 .3em #000c}
+#num.go{animation:tick .95s cubic-bezier(.1,.9,.3,1)}@keyframes tick{0%{transform:scale(1.7);opacity:0}18%{transform:none;opacity:1}}#num.calm{animation-name:rise0}
+#skip{position:absolute;z-index:1;right:28px;bottom:0;height:var(--bb);display:flex;align-items:center;font-size:17px;color:#d9d2c6;text-shadow:none}#skip em{font-style:normal;color:var(--gold);margin-right:8px}#hud.back #skip{visibility:hidden}
+#hud.film #call{z-index:2;top:0;height:max(64px,9.5vh);display:flex;align-items:center;justify-content:center}#hud.film #call>div{font-size:28px;padding:0;text-shadow:none}#hud.film #call p{display:none}#hud.back #call.on{visibility:hidden}
 /* Icons, drawn here. They take the colour of the words around them. */
 i[data-i],.ic{display:inline-block;width:1.25em;height:1.25em;vertical-align:-.28em;font-style:normal}i[data-i] svg,.ic svg{display:block;width:100%;height:100%;stroke-linecap:round;stroke-linejoin:round}
 .pp{font-size:1em;white-space:nowrap;margin:0 1px}.pp s{display:inline-block;width:11px;height:8px;margin:0 1.5px;border-radius:2px;border:1.5px solid currentColor;vertical-align:.08em}.pp s.on{background:currentColor}
 .keyrow{display:grid;grid-template-columns:auto auto;justify-content:start;gap:7px 22px;margin-top:6px}.keyrow span{display:inline-flex;align-items:center;gap:7px}.keyrow i{width:26px;height:26px;color:var(--gold)}
 /* Thumbs. */
+#bSkip{display:none;visibility:hidden}
 #pad{position:absolute;inset:0;display:none;pointer-events:auto;touch-action:none}
 .touch #pad{display:block}
 #stick{position:absolute;left:calc(var(--L) + 10*var(--u));bottom:calc(var(--B) + 26*var(--u));width:calc(120*var(--u));height:calc(120*var(--u));border-radius:50%;border:2px solid #fff3dcaa;background:#1a0f0870}
@@ -142,11 +157,19 @@ i[data-i],.ic{display:inline-block;width:1.25em;height:1.25em;vertical-align:-.2
 #bRoll.now.red{background:var(--red);color:#fff;box-shadow:0 0 0 6px #ff4a3680}
 #bPause{position:absolute;right:var(--R);top:var(--T);width:44px;height:44px;border-radius:50%;border:2px solid #fff3dc99;background:#1a0f0899;display:flex;align-items:center;justify-content:center;gap:5px}
 #bPause i{width:5px;height:16px;background:var(--bone);border-radius:1px}
+#bView{position:absolute;right:calc(var(--R) + 54px);top:var(--T);width:44px;height:44px;border-radius:50%;border:2px solid #fff3dc99;background:#1a0f0899;display:flex;align-items:center;justify-content:center}#bView i{width:26px;height:26px}
 .teach{position:absolute;padding:8px 13px;border-radius:4px;background:#1a0f08e0;color:var(--bone);font-size:16px;line-height:1.25;text-shadow:none;white-space:nowrap}
 #tMove{left:var(--L);bottom:calc(var(--B) + 160*var(--u))}
 #tLook{right:var(--R);bottom:calc(var(--B) + 222*var(--u));text-align:right}
 .touch #dot{width:7px;height:7px}
-.touch #ready,.thumbs,.touch .keys,#turn{display:none}.touch .thumbs{display:grid}.touch .legend{display:block}.touch .king.off strong,.touch .king.off .pp{display:none}
+.touch #ready,.thumbs,.touch .keys,#turn{display:none}.touch .thumbs{display:grid}.touch .legend{display:block}
+.touch #film{--bt:calc(var(--T) + 34px);--bb:calc(var(--B) + 48px)}.touch #skip{display:none}.touch #lab{left:var(--L);font-size:21px;gap:9px;padding-top:calc(var(--T) - 14px)}.touch #lab .ic{width:26px;height:26px}
+.touch #hud.film #call{height:calc(var(--T) + 34px);padding-top:calc(var(--T) - 14px)}.touch #hud.film #call>div{font-size:19px}
+.touch #who{left:var(--L);gap:11px;padding-bottom:calc(var(--B) - 14px)}.touch #who b{width:44px;height:44px;font-size:28px;border-width:2.5px}.touch #who .big{font-size:20px;margin-bottom:3px}.touch #who p{font-size:14px}
+.touch #num{right:calc(var(--R) + 8px);top:42%}
+.touch #bSkip{display:flex;z-index:2;width:76px;height:76px;right:calc(var(--R) + 6px);bottom:calc(var(--B) + 8px);background:#1a0f08e0;border-color:#fff3dc}.touch #bSkip i{width:42px;height:42px}
+@media(orientation:portrait){.touch #film{--bt:calc(var(--T) + 82px);--bb:calc(var(--B) + 204px)}.touch #lab{height:calc(var(--T) + 48px);font-size:24px}.touch #hud.film #call{top:calc(var(--T) + 36px);height:46px;padding:0 0 0 var(--L);justify-content:flex-start}.touch #hud.film #call span:first-child{margin-left:0}
+.touch #num{left:0;right:0;width:auto;z-index:1;top:auto;bottom:calc(var(--B) + 104px);margin:0;font-size:96px;line-height:.94}.touch #who{height:calc(var(--B) + 104px);padding-right:100px;white-space:normal}.touch #bSkip{bottom:calc(var(--B) + 14px)}}.touch .king.off strong,.touch .king.off .pp{display:none}
 .touch #rank{left:var(--L);top:var(--T);bottom:auto;transform:none;text-align:left;display:flex;align-items:center;gap:9px;height:38px}.touch #rank .big{font:400 37px/1 system-ui,sans-serif}.touch #rank p{position:absolute;width:1px;height:1px;overflow:hidden;opacity:0}
 #next{display:none}.touch #next{display:flex;align-items:center;gap:6px;font:400 25px/1 system-ui,sans-serif;color:var(--gold)}#next::before{content:"";width:0;height:0;border:5px solid #0000;border-left:7px solid currentColor;border-right:0}#next .ic{width:24px;height:24px}
 .touch #pips{margin:0}.touch #pips s{width:22px;height:6px}
@@ -182,6 +205,7 @@ button,select,input{touch-action:manipulation}
   <div id="tags"></div><div id="kings"></div><div id="dot"></div><div id="hunt" hidden></div><ol id="board"></ol><div id="feed"></div>
   <div id="say"><div class="big"></div><p></p></div>
   <div id="call"><div class="big"></div><p></p></div>
+  <div id="film"><div id="lab" class="big"></div><div id="who"><b></b><span><span class="big"></span><p></p></span></div><div id="num" class="big"></div><div id="skip"><em>Space</em>Skip</div></div>
   <div id="hp"></div>
   <div id="rank"><div id="name"><span class="big"></span><span id="alive"></span></div><div id="pips"></div><div id="next"></div><p></p></div>
   <div id="hint" hidden></div>
@@ -190,6 +214,8 @@ button,select,input{touch-action:manipulation}
   <div id="pad">
     <div id="stick"><i></i></div>
     <div class="btn" id="bJump" role="button" aria-label="Jump"><span><i data-i="jump"></i><em>Jump</em></span></div><div class="btn" id="bBlock" role="button" aria-label="Block"><span><i data-i="shield"></i><em>Block</em></span></div><div class="btn" id="bRoll" role="button" aria-label="Roll"><span><i data-i="roll"></i><em>Roll</em></span></div><div class="btn" id="bAttack" role="button" aria-label="Attack"><span><i data-i="sword"></i><em>Attack</em></span></div>
+    <div id="bView" role="button" aria-label="See yourself from behind"><i data-i="view"></i></div>
+    <div class="btn" id="bSkip" role="button" aria-label="Skip the kill cam"><i data-i="skip"></i></div>
     <div id="bPause" role="button" aria-label="Pause"><i></i><i></i></div>
     <div class="teach" id="tMove" hidden>Drag to move</div><div class="teach" id="tLook" hidden>Drag on this side to look</div>
   </div>
@@ -198,7 +224,7 @@ button,select,input{touch-action:manipulation}
   <h1 class="big">Promotion</h1>
   <p>Start as a pawn. Kills move you up a rank, and every rank fights the way it moves. Die and you are a pawn again. The first king to make __WINWORD__ more kills wins.</p>
   <p id="turn">Turn your phone sideways to see more of the board.</p>
-  <dl class="keys"><dt>Mouse</dt><dd>look, and click to attack</dd><dt>Right click</dt><dd>block, or press E</dd><dt>Shift</dt><dd>roll the way you're moving, or press Q</dd><dt>W A S D</dt><dd>move, and Space to jump</dd><dt>Esc</dt><dd>pause and settings</dd>
+  <dl class="keys"><dt>Mouse</dt><dd>look, and click to attack</dd><dt>Right click</dt><dd>block, or press E</dd><dt>Shift</dt><dd>roll the way you're moving, or press Q</dd><dt>W A S D</dt><dd>move, and Space to jump</dd><dt>V</dt><dd>first or third person</dd><dt>Esc</dt><dd>pause and settings</dd>
   <dt><span class="ring"></span>Gold ring</dt><dd>block as it closes to stun them, or roll</dd><dt><span class="ring r"></span>Red ring</dt><dd>you can't block it, so roll</dd></dl>
   <dl class="thumbs"><dt>Left thumb</dt><dd>drag to move</dd><dt>Right thumb</dt><dd>drag to look, and tap:<div class="keyrow"><span><i data-i="sword"></i>Attack</span><span><i data-i="shield"></i>Block</span><span><i data-i="roll"></i>Roll</span><span><i data-i="jump"></i>Jump</span></div></dd>
   <dt><span class="ring"></span><i data-i="shield"></i></dt><dd>block as it closes to stun them, or roll</dd><dt><span class="ring r"></span><i data-i="roll"></i></dt><dd>you can't block it, so roll</dd></dl>
@@ -211,6 +237,7 @@ button,select,input{touch-action:manipulation}
   <label for="sens"><span id="sensName">Mouse speed</span><input id="sens" type="range" min="0.3" max="2.5" step="0.05" value="1"></label>
   <label for="vol">Sound<input id="vol" type="range" min="0" max="1" step="0.05" value="0.8"></label>
   <label for="res">Picture<select id="res"><option value="0">Automatic</option><option value="1">Sharpest</option><option value="0.7">Faster</option><option value="0.5">Fastest</option></select></label>
+  <label for="view">View<select id="view"><option value="0">First person</option><option value="1">Third person</option></select></label>
   <label for="cam">Camera<select id="cam"><option value="0">Tumbles when you roll</option><option value="1">Calm</option></select></label>
   <button id="go">Keep playing</button>
 </div>
@@ -225,6 +252,10 @@ const ICON = {
   shield: '<path d="M12 2.2 20.4 5v6.6c0 5-3.4 8.4-8.4 10.2-5-1.8-8.4-5.2-8.4-10.2V5z" fill="none" stroke-width="2.2"/><path d="M12 5.8v12.4c3.2-1.4 5.1-3.6 5.1-6.8V7.4z"/>',
   roll: '<path d="M19.6 14.2A8 8 0 1 1 17.4 6.2" fill="none" stroke-width="2.7"/><path d="M21.6 2.6 20.9 10.2 13.9 7.4z"/><circle cx="12" cy="12.2" r="2.3"/>',
   jump: '<path d="M12 2.6 19 10.2H14.4V16H9.6V10.2H5z"/><path d="M5.5 20.6h13" fill="none" stroke-width="2.6"/>',
+  view: '<path d="M12 3.2a3.1 3.1 0 1 1 0 6.2 3.1 3.1 0 0 1 0-6.2zM6.8 20.8c.3-5.6 1.9-9.6 5.2-9.6s4.9 4 5.2 9.6z"/><path d="M2.6 8.2V3.4h4.8M21.4 8.2V3.4h-4.8" fill="none" stroke-width="2.1"/>',
+  own: '<path d="M1.8 12C4.4 7.6 7.9 5.4 12 5.4s7.6 2.2 10.2 6.6c-2.6 4.4-6.1 6.6-10.2 6.6S4.4 16.4 1.8 12z" fill="none" stroke-width="2.2"/><circle cx="12" cy="12" r="3.6"/>',
+  skip: '<path d="M3.5 4.6 11 12l-7.5 7.4zM11.5 4.6 19 12l-7.5 7.4z"/><path d="M20.4 5v14" fill="none" stroke-width="2.4"/>',
+  eye: '<path d="M1.8 12C4.4 7.6 7.9 5.4 12 5.4s7.6 2.2 10.2 6.6c-2.6 4.4-6.1 6.6-10.2 6.6S4.4 16.4 1.8 12z" fill="none" stroke-width="2.2"/><circle cx="12" cy="12" r="3.6"/>',
   heart: '<path d="M12 20.8C5.4 16.2 2.6 12.6 2.6 8.8 2.6 5.8 4.8 3.8 7.3 3.8c2 0 3.6 1 4.7 2.8 1.1-1.8 2.7-2.8 4.7-2.8 2.5 0 4.7 2 4.7 5 0 3.8-2.8 7.4-9.4 12z" stroke-width="1.8"/>',
   hollow: '<path d="M12 20.8C5.4 16.2 2.6 12.6 2.6 8.8 2.6 5.8 4.8 3.8 7.3 3.8c2 0 3.6 1 4.7 2.8 1.1-1.8 2.7-2.8 4.7-2.8 2.5 0 4.7 2 4.7 5 0 3.8-2.8 7.4-9.4 12z" fill="none" stroke-width="1.8"/>',
   cup: '<path d="M6.5 3h11v5.5c0 3.6-2.2 6.2-5.5 6.2S6.5 12.1 6.5 8.5z"/><path d="M6.4 5H3.2c0 3.4 1.3 5.2 3.8 5.6M17.6 5h3.2c0 3.4-1.3 5.2-3.8 5.6M12 14.5v4M7.8 20.4h8.4" fill="none" stroke-width="2.1"/>' };
@@ -236,21 +267,58 @@ const keep = (k, v) => { try { if (v === undefined) return localStorage.getItem(
 const el = (t, c, s) => { const e = document.createElement(t); if (c) e.className = c; if (s !== undefined) e.textContent = s; return e; };
 const fail = m => { document.querySelector('#title p').textContent = m; $('bar').hidden = true; };
 
-// Sound: samples come from Blood; here they only get mixed.
-const audio = { ctx: null, buf: [], raw: [], loops: {}, vol: +(keep('vol') ?? 0.8),
-  sample(i, v, r) { this.raw[i] = [v, r]; },
-  start() { if (this.ctx) { this.ctx.resume(); return; } try { const c = this.ctx = new (window.AudioContext || window.webkitAudioContext)(), comp = c.createDynamicsCompressor(); this.out = c.createGain(); this.out.gain.value = this.vol; this.out.connect(comp); comp.connect(c.destination); this.fx = c.createGain(); this.fx.connect(this.out);
-      const n = c.sampleRate * 1.6 | 0, ir = c.createBuffer(2, n, c.sampleRate); for (let k = 0; k < 2; k++) { const d = ir.getChannelData(k); for (let i = 0; i < n; i++) d[i] = (Math.random() * 2 - 1) * Math.pow(1 - i / n, 3.2); }
-      const rv = c.createConvolver(), g = c.createGain(); rv.buffer = ir; g.gain.value = 0.16; rv.connect(g); g.connect(this.fx); this.wet = rv;
-      this.raw.forEach(([v, r], i) => { const b = c.createBuffer(1, v.length, r); b.getChannelData(0).set(v); this.buf[i] = b; });
-      for (const i in VOICE) this.lines[i] = c.decodeAudioData(Uint8Array.from(atob(VOICE[i].mp3), x => x.charCodeAt(0)).buffer).catch(() => null); } catch {} },
-  // The announcer: one line at a time, over a quieter battle. A new line cuts the old one short.
+// Sound. The blows are recordings (HITS, from hits.json); music, place, bell, win and rank up come from Blood. Here they get mixed.
+// 0 to 39 are played once, 40 to 47 are loops, 48 is the echo of the place, 49 takes the music under.
+const audio = { ctx: null, raw: [], buf: [], loops: {}, live: 0, until: 0, deep: 1, under: 0, back: 0, warn: null, vol: +(keep('vol') ?? 0.8),
+  // Quieter music under some moments: [how much is left, for how long].
+  DUCK: { 1: [0.4, 0.2], 25: [0.4, 0.2], 5: [0.4, 0.25], 4: [0.55, 0.7], 6: [0.5, 1.2], 7: [0.6, 0.35], 9: [0.3, 1.2], 12: [0.62, 0.5], 13: [0.35, 0.55], 14: [0.5, 0.4], 20: [0.55, 0.7], 22: [0.5, 2.5], 23: [0.35, 5], 31: [0.3, 0.45], 33: [0.2, 1.2], 35: [0.5, 1.3] },
+  // A recording that goes under a sound from Blood.
+  WITH: { 4: 36 },
+  // A blow close by, or a great fall: everything else but the warnings steps back for a moment, so that it lands. [what is left of the rest, for how long]
+  BLOW: { 1: [0.45, 0.16], 25: [0.45, 0.16], 5: [0.4, 0.2], 7: [0.45, 0.2], 31: [0.3, 0.3], 9: [0.3, 0.6], 22: [0.25, 0.8] },
+  // Warnings and the answers to them stay clear and dry however far off they are; the rest of the fight steps back for a moment.
+  CUE: { 12: 0.75, 20: 0.6, 13: 0.25, 14: 0.3 }, LIFT: { 13: 1.35, 14: 1.35 },
+  sample(i, v, r) { const n = i % 100, s = this.raw[n] || (this.raw[n] = { r, c: [] }); s.c[i >= 100 ? 1 : 0] = v; },
+  start() {
+    if (this.dead) return; if (this.ctx) { clearTimeout(this.rest); this.gate.gain.cancelScheduledValues(this.ctx.currentTime); this.gate.gain.setTargetAtTime(1, this.ctx.currentTime, 0.03); this.ctx.resume(); return; }
+    try {
+      const c = this.ctx = new (window.AudioContext || window.webkitAudioContext)(), G = (v, to) => { const g = c.createGain(); g.gain.value = v; g.connect(to); return g; };
+      this.out = G(this.vol, c.destination); const top = c.createWaveShaper(), k = new Float32Array(1025); for (let i = 0; i < 1025; i++) { const x = i / 512 - 1, a = Math.abs(x); k[i] = Math.sign(x) * (a < 0.7 ? a : 0.7 + 0.28 * Math.tanh((a - 0.7) / 0.28)); } top.curve = k; this.gate = G(1, this.out); top.connect(this.gate);
+      const comp = c.createDynamicsCompressor(); comp.threshold.value = -14; comp.knee.value = 12; comp.ratio.value = 4; comp.attack.value = 0.012; comp.release.value = 0.18; const trim = G(0.72, top); comp.connect(trim);
+      this.top = G(0.95, comp); this.field = G(1, comp); this.fx = G(0.76, this.field); this.great = G(0.95, this.field); this.voice = G(0.85, comp); this.low = c.createBiquadFilter(); this.low.type = 'lowpass'; this.low.frequency.value = 18000; this.low.Q.value = 0.3; this.low.connect(comp); this.duck = G(1, this.low); this.music = G(0.40, this.duck); this.place = G(0.50, this.low);
+      for (const n in this.raw) { const s = this.raw[n], b = c.createBuffer(s.c.length, s.c[0].length, s.r); s.c.forEach((v, q) => b.getChannelData(q).set(v)); this.buf[n] = b; } this.raw = [];
+      this.wet = c.createConvolver(); this.wet.normalize = false; this.wet.buffer = this.buf[48]; this.wet.connect(comp);
+      const t = c.currentTime + 0.06; for (let i = 40; i < 48; i++) { const s = c.createBufferSource(), g = G(0, i === 47 ? this.place : this.music); s.buffer = this.buf[i]; s.loop = true; s.connect(g); s.start(t); this.loops[i] = { s, g, v: 0 }; }
+      for (const i in HITS) c.decodeAudioData(Uint8Array.from(atob(HITS[i]), x => x.charCodeAt(0)).buffer).then(b => { const d = b.getChannelData(0); let k = 0; while (k < d.length && Math.abs(d[k]) < 0.015) k++; b.from = Math.min(0.1, Math.max(0, k / b.sampleRate - 0.001)); this.buf[i] = b; }).catch(() => {});
+      for (const i in VOICE) this.lines[i] = c.decodeAudioData(Uint8Array.from(atob(VOICE[i].mp3), x => x.charCodeAt(0)).buffer).catch(() => null);
+      c.resume();
+    } catch { this.ctx = null; this.dead = true; } // No sound here; the game goes on without.
+  },
+  soften(to, secs, t) { if (t < this.until && to > this.deep) return; this.deep = to; this.until = t + secs; const p = this.duck.gain; p.cancelScheduledValues(t); p.setTargetAtTime(to, t, 0.03); p.setTargetAtTime(1, t + secs, 0.35); },
+  // For the pause and for a page out of sight: everything fades in a blink, then the sound engine itself stops.
+  still() { if (!this.ctx) return; clearTimeout(this.rest); this.gate.gain.setTargetAtTime(0, this.ctx.currentTime, 0.04); this.rest = setTimeout(() => this.ctx.suspend(), 260); for (const l of Object.values(this.loops)) { l.v = 0; l.g.gain.setTargetAtTime(0, this.ctx.currentTime, 0.1); } },
+  // The announcer: one line at a time, over a quieter battle. A new line cuts the old one short. Warnings stay as loud as they were.
   lines: {}, talk: null, turn: 0,
-  hush() { this.turn++; const t = this.talk, c = this.ctx; if (!c) return; this.talk = null; if (t) { t.g.gain.setTargetAtTime(0, c.currentTime, 0.05); t.s.stop(c.currentTime + 0.3); } this.fx.gain.cancelScheduledValues(c.currentTime); this.fx.gain.setTargetAtTime(1, c.currentTime, 0.25); },
+  hush() { this.turn++; const t = this.talk, c = this.ctx; if (!c) return; const now = c.currentTime; if (t) { this.talk = null; t.g.gain.setTargetAtTime(0, now, 0.05); t.s.stop(now + 0.3); this.field.gain.cancelScheduledValues(now); this.field.gain.setTargetAtTime(1, now, 0.25); this.until = 0; this.soften(1, 0, now); } },
   async say(i) { this.hush(); const c = this.ctx, n = this.turn, t0 = performance.now(); if (!c || !this.lines[i]) return; const b = await this.lines[i], late = (performance.now() - t0) / 1000; if (!b || n !== this.turn || late > 1) return;
-    const s = c.createBufferSource(), g = c.createGain(), at = c.currentTime; s.buffer = b; g.gain.value = 0.95; s.connect(g); g.connect(this.out); s.start(at, late); this.talk = { s, g }; this.fx.gain.setTargetAtTime(0.4, at, 0.05); this.fx.gain.setTargetAtTime(1, at + VOICE[i].hit + 0.5, 0.6); s.onended = () => { if (this.talk && this.talk.s === s) this.talk = null; }; },
-  play(i, gain, rate, pan) { const c = this.ctx; if (!c || !this.buf[i]) return; if (i === 8 || i === 9) { let l = this.loops[i]; if (!l) { const s = c.createBufferSource(), g = c.createGain(); s.buffer = this.buf[i]; s.loop = true; g.gain.value = 0; s.connect(g); g.connect(this.fx); s.start(); l = this.loops[i] = { s, g }; } l.g.gain.setTargetAtTime(paused ? 0 : gain, c.currentTime, 0.4); l.s.playbackRate.setTargetAtTime(rate, c.currentTime, 0.5); return; }
-    const s = c.createBufferSource(), g = c.createGain(); s.buffer = this.buf[i]; s.playbackRate.value = rate; g.gain.value = gain; s.connect(g); if (c.createStereoPanner) { const p = c.createStereoPanner(); p.pan.value = pan; g.connect(p); p.connect(this.fx); } else g.connect(this.fx); g.connect(this.wet); s.start(); } };
+    const s = c.createBufferSource(), g = c.createGain(), at = c.currentTime; s.buffer = b; s.connect(g); g.connect(this.voice); s.start(at, late); this.talk = { s, g }; this.field.gain.cancelScheduledValues(at); this.field.gain.setTargetAtTime(0.32, at, 0.05); this.field.gain.setTargetAtTime(1, at + VOICE[i].hit + 0.4, 0.5); this.soften(0.2, VOICE[i].hit + 0.4, at); s.onended = () => { if (this.talk && this.talk.s === s) this.talk = null; }; },
+  play(i, gain, rate, pan, far) {
+    const c = this.ctx; if (!c) return; const t = c.currentTime;
+    if (i === 49) { if (Math.abs(gain - this.under) > 0.04) { this.under = gain; this.low.frequency.setTargetAtTime(18000 * Math.pow(0.022, gain), t, rate); } return; }
+    if (i >= 40) { const l = this.loops[i], v = paused ? 0 : gain; if (l && Math.abs(v - l.v) > 0.004) { l.v = v; l.g.gain.setTargetAtTime(v, t, rate); } return; }
+    if (this.WITH[i]) this.play(this.WITH[i], gain, rate, pan, far);
+    if (!this.buf[i] || this.live > 40 && gain < 0.3) return;
+    const s = c.createBufferSource(), g = c.createGain(), send = c.createGain(), cue = this.CUE[i], blow = gain > 0.68 && this.BLOW[i], bus = cue ? this.top : blow ? this.great : this.fx; // Great blows pass the rest of the fight, but not the announcer.
+     let end = g; s.buffer = this.buf[i]; s.playbackRate.value = rate; g.gain.value = gain * (this.LIFT[i] || 1); s.connect(g);
+    if (far > 3 && !cue) { const f = c.createBiquadFilter(); f.type = 'lowpass'; f.Q.value = 0.3; f.frequency.value = 17000 / (1 + far * far * 0.02); g.connect(f); end = f; }
+    if (c.createStereoPanner) { const p = c.createStereoPanner(); p.pan.value = pan; end.connect(p); p.connect(bus); } else end.connect(bus);
+    send.gain.value = cue ? 0.13 : 0.16 + Math.min(0.4, far * 0.024); end.connect(send); send.connect(this.wet);
+    // A blow that has been answered stops warning.
+    if (i === 12 || i === 20) this.warn = g; else if ((i === 13 || i === 14) && gain > 0.7 && this.warn) { this.warn.gain.setTargetAtTime(0, t, 0.012); this.warn = null; }
+    const back = cue && gain > 0.35 ? [cue, 0.3] : blow; if (back && t > this.back) { this.back = t + back[1]; const p = this.fx.gain; p.cancelScheduledValues(t); p.setTargetAtTime(0.76 * back[0], t, 0.008); p.setTargetAtTime(0.76, t + back[1], 0.12); }
+    if (this.DUCK[i] && gain > (i === 1 || i === 25 ? 0.75 : 0.35)) this.soften(this.DUCK[i][0], this.DUCK[i][1], t);
+    this.live++; s.onended = () => { this.live--; }; s.start(0, this.buf[i].from || 0);
+  } };
 
 // Words: Blood sends tab-separated text, this lays it out.
 const tags = {}; let shoutOn = '', state = [];
@@ -266,10 +334,11 @@ function onText(slot, s) {
   else if (slot === 7) crowns(rows(s));
   else if (slot === 8) warn(s.split('\t'));
   else if (slot === 9) call(s.split('\t'));
+  else if (slot === 10) film(s.split('\t'));
 }
 // What the callout tells the game waits for the frame to end: the game can't take word while it is speaking.
 // The callout: the pun, each word landing as it is spoken. Without a voice the words keep a beat of their own.
-const LINES = __LINES__, WHEN = ['start', 'knight', 'bishop', 'rook', 'queen', 'king', 'death', 'win', 'newking'], VOICE = __VOICE__, heard = {}; let callOff = 0, fellAt = -1e9, after = null;
+const LINES = __LINES__, WHEN = ['start', 'knight', 'bishop', 'rook', 'queen', 'king', 'death', 'win', 'newking'], VOICE = __VOICE__, HITS = __HITS__, heard = {}; let callOff = 0, fellAt = -1e9, after = null;
 // Lines for the same moment take turns, starting anywhere.
 function pick(k) { const all = LINES.map((l, i) => i).filter(i => LINES[i][0] === WHEN[k]); heard[k] = heard[k] === undefined ? Math.random() * all.length | 0 : heard[k] + 1; return all[heard[k] % all.length]; }
 function hang() { clearTimeout(callOff); $('call').classList.remove('on'); $('hud').classList.remove('calling'); }
@@ -278,6 +347,16 @@ function call([k, under]) {
   hang(); const C = $('call'), now = performance.now(), quiet = k === '6' && now - fellAt < 9000, v = quiet ? null : VOICE[line], words = pun.split(' '); if (k === '6') fellAt = now;
   C.dataset.k = k; C.classList.toggle('calm', $('cam').value === '1'); C.firstElementChild.replaceChildren(...words.map((w, i) => { const e = el('span', '', w); e.style.setProperty('--at', (v ? v.at[i] - 0.05 : 0.40 + i * Math.min(0.24, 0.9 / words.length)).toFixed(2) + 's'); return e; }));
   const more = under.replace(/ +/g, ' ').trim(); C.lastElementChild.textContent = !touch || k === '6' ? more : k === '8' ? more.split('. ')[0] : +k < 6 && !keep('seen' + k) ? (keep('seen' + k, 1), more) : ''; const secs = v ? v.hit + (k === '7' ? 2.4 : 1.05) : k === '7' ? 4 : Math.max(1.9, 1.5 + words.length * 0.16); void C.offsetWidth; C.classList.add('on'); const q = C.firstElementChild.getBoundingClientRect(); after = () => { game.input(16, v ? v.hit : 1.1, 0); game.input(14, q.width / 2 / innerWidth, q.height / innerHeight); game.input(15, (q.top + q.height / 2) / innerHeight, secs); }; $('hud').classList.add('calling'); callOff = setTimeout(hang, (secs - 0.3) * 1000); if (v) audio.say(line); else audio.hush();
+}
+// The player's time out. 1 the fall, 2 the last moments again through the killer's eyes, 3 the way back.
+let shot = '0', count = 0;
+function film([show, left, i, name, rank, tip]) {
+  const H = $('hud'); if (show !== shot) {
+    if (show === '0' && $('call').dataset.k === '6') hang(); shot = show; H.classList.toggle('out', show !== '0'); H.classList.toggle('film', show > '1'); H.classList.toggle('back', show === '3'); count = 0;
+    if (show === '2') { put($('lab'), `${ic('eye')}Kill cam`); const w = $('who'); w.firstChild.textContent = GLYPH[rank]; w.style.setProperty('--sw', COL[i]); w.lastChild.firstChild.textContent = name; w.lastChild.lastChild.textContent = `${RANK[rank]}${tip ? '. ' + tip : ''}`; }
+    if (show === '3') put($('lab'), `<b style="font-weight:400">${GLYPH[0]}</b>Back as a pawn`);
+  }
+  if (show < '2') return; const n = Math.max(1, Math.min(3, Math.ceil(left / 1000))); if (n === count) return; count = n; const N = $('num'); N.textContent = n; N.className = 'big'; void N.offsetWidth; N.className = 'big go' + ($('cam').value === '1' ? ' calm' : '');
 }
 // The ring: how soon the next blow lands, which side it comes from, and what would stop it. The same facts light the buttons.
 let warnWas = '';
@@ -323,6 +402,9 @@ function frame(t) {
 }
 const down = {}, stick = { x: 0, y: 0 };
 function move() { const x = (down.KeyD || down.ArrowRight ? 1 : 0) - (down.KeyA || down.ArrowLeft ? 1 : 0) + stick.x, y = (down.KeyW || down.ArrowUp ? 1 : 0) - (down.KeyS || down.ArrowDown ? 1 : 0) + stick.y; game.input(1, x, y); }
+// First or third person: a key, a button beside pause, or the settings. Remembered.
+function seeFrom(v, now) { $('view').value = v; keep('view', v); game.input(21, +v, now ? 1 : 0); const b = $('bView'); b.firstElementChild.innerHTML = svg(v === '1' ? 'own' : 'view'); b.setAttribute('aria-label', v === '1' ? 'See through your own eyes' : 'See yourself from behind'); }
+const turnView = () => { if (shot === '0') seeFrom($('view').value === '1' ? '0' : '1'); };
 const look = (x, y) => game.input(0, x * 0.0022 * sens, y * 0.0022 * sens);
 // A refusal right after Esc is only the browser's short wait; the next click asks again.
 const noLock = () => { if (!everLocked) { wantLock = false; hint('Hold the mouse button and drag to look.'); } };
@@ -330,14 +412,14 @@ function hint(t) { $('hint').textContent = t; $('hint').hidden = false; clearTim
 function grab() { if (touch || !wantLock) return; try { const p = canvas.requestPointerLock?.(); p?.catch?.(noLock); if (!canvas.requestPointerLock) noLock(); } catch { noLock(); } }
 function free() { if (document.pointerLockElement) document.exitPointerLock(); }
 function begin() { audio.start(); audio.hush(); hang(); grab(); $('title').hidden = true; $('end').hidden = true; $('hud').hidden = false; letGo(); teach(); reign = {}; gone = null; $('feed').replaceChildren(); mode = 1; paused = false; game.input(3, 0, 0); game.input(11, touch ? 1 : 0, 0); canvas.focus(); }
-function pause(on) { if (mode !== 1 && on) return; paused = on; $('pause').hidden = !on; for (const k in down) down[k] = false; letGo(); game.input(2, 0, 0); if (on) { audio.hush(); free(); for (const l of Object.values(audio.loops)) l.g.gain.setTargetAtTime(0, audio.ctx.currentTime, 0.1); } else { grab(); last = performance.now(); } }
+function pause(on) { if (mode !== 1 && on) return; paused = on; $('pause').hidden = !on; for (const k in down) down[k] = false; letGo(); game.input(2, 0, 0); if (on) { audio.hush(); free(); audio.still(); } else { grab(); last = performance.now(); } }
 document.addEventListener('pointerlockchange', () => { const on = document.pointerLockElement === canvas; if (locked && !on && mode === 1 && !paused) pause(true); locked = on; everLocked ||= on; });
 document.addEventListener('pointerlockerror', noLock);
 addEventListener('mousemove', e => { if (mode === 1 && !paused && !touch && (locked || (!wantLock && drag))) look(e.movementX, e.movementY); });
 addEventListener('mousedown', e => { if (mode !== 1 || paused || touch || e.target.closest?.('button,#pause')) return; if (!locked && wantLock) { grab(); } if (e.button === 0) { game.input(2, 1, 0); drag = !wantLock; } if (e.button === 2) game.input(9, 0, 0); });
 addEventListener('mouseup', e => { if (e.button === 0) { drag = false; game && ready && game.input(2, 0, 0); } });
 addEventListener('contextmenu', e => e.preventDefault());
-addEventListener('keydown', e => { if (!ready || e.target.closest?.('select')) return; down[e.code] = true; if (mode === 1 && !paused) { if (e.code === 'Space') game.input(4, 0, 0); if (!e.repeat && (/^Shift/.test(e.code) || e.code === 'KeyQ')) game.input(8, 0, 0); if (!e.repeat && (e.code === 'KeyE' || e.code === 'KeyK')) game.input(9, 0, 0); if (e.code === 'KeyF' || e.code === 'KeyJ') game.input(2, 1, 0); if (e.code === 'Escape' || e.code === 'KeyP') pause(true); if (/^(Arrow|Space|Tab)/.test(e.code)) e.preventDefault(); } });
+addEventListener('keydown', e => { if (!ready || e.target.closest?.('select')) return; down[e.code] = true; if (mode === 1 && !paused) { if (e.code === 'Space') game.input(4, 0, 0); if (!e.repeat && (/^Shift/.test(e.code) || e.code === 'KeyQ')) game.input(8, 0, 0); if (!e.repeat && (e.code === 'KeyE' || e.code === 'KeyK')) game.input(9, 0, 0); if (e.code === 'KeyF' || e.code === 'KeyJ') game.input(2, 1, 0); if (!e.repeat && e.code === 'KeyV') turnView(); if (e.code === 'Escape' || e.code === 'KeyP') pause(true); if (/^(Arrow|Space|Tab)/.test(e.code)) e.preventDefault(); } });
 addEventListener('keyup', e => { down[e.code] = false; if (ready && (e.code === 'KeyF' || e.code === 'KeyJ')) game.input(2, 0, 0); });
 addEventListener('blur', () => { if (mode === 1 && !paused && ready) pause(true); });
 // Thumbs. Every finger has one job from the moment it lands until it lifts: the stick, a button, or looking. A finger on a button looks too, so one thumb can aim and strike.
@@ -353,7 +435,9 @@ function under(x, y) { let best = null, by = 1e9; for (const b in BTN) { const q
 const pad = $('pad');
 pad.addEventListener('touchstart', e => { e.preventDefault(); if (mode !== 1 || paused) return; for (const t of e.changedTouches) {
   const x = t.clientX, y = t.clientY, q = $('bPause').getBoundingClientRect(); if (q.width && x > q.left - 8 && y < q.bottom + 8) { pause(true); return; }
-  const btn = under(x, y), f = { x, y, btn, job: btn ? 'btn' : x < innerWidth * 0.45 && y > innerHeight * 0.3 && ![...fingers.values()].some(o => o.job === 'stick') ? 'stick' : 'look' }; fingers.set(t.identifier, f);
+  const o = $('bView').getBoundingClientRect(); if (o.width && x > o.left - 6 && x < o.right + 4 && y < o.bottom + 8) { turnView(); continue; }
+  if (shot === '2') { const q = $('bSkip').getBoundingClientRect(); if (Math.hypot(x - q.left - q.width / 2, y - q.top - q.height / 2) < q.width / 2 + 14) { game.input(20, 0, 0); continue; } }
+  const btn = shot === '0' && under(x, y), f = { x, y, btn, job: btn ? 'btn' : x < innerWidth * 0.45 && y > innerHeight * 0.3 && ![...fingers.values()].some(o => o.job === 'stick') ? 'stick' : 'look' }; fingers.set(t.identifier, f);
   if (f.job === 'stick') { const m = 64; f.ox = Math.max(m, x); f.oy = Math.min(innerHeight - m, y); place(f.ox, f.oy); steer(f, x, y); }
   if (btn) { if (!keep(btn)) { keep(btn, 1); setTimeout(() => $(btn).classList.remove('fresh'), 1200); } $(btn).classList.add('hit'); game.input(BTN[btn], 1, 0); }
 } }, { passive: false });
@@ -361,18 +445,20 @@ function steer(f, x, y) { let dx = x - f.ox, dy = y - f.oy; const l = Math.hypot
 pad.addEventListener('touchmove', e => { e.preventDefault(); if (mode !== 1 || paused) return; for (const t of e.changedTouches) { const f = fingers.get(t.identifier); if (!f) continue; const dx = t.clientX - f.x, dy = t.clientY - f.y; f.x = t.clientX; f.y = t.clientY; if (f.job === 'stick') { steer(f, f.x, f.y); learn('move', Math.hypot(dx, dy)); } else { game.input(0, dx * 0.0068 * lookBy, dy * 0.0054 * lookBy); if (f.job === 'look') learn('look', Math.hypot(dx, dy)); } } }, { passive: false });
 for (const n of ['touchend', 'touchcancel']) pad.addEventListener(n, e => { e.preventDefault(); for (const t of e.changedTouches) drop(t.identifier); }, { passive: false });
 for (const n of ['gesturestart', 'dblclick']) addEventListener(n, e => e.preventDefault(), { passive: false });
-document.addEventListener('visibilitychange', () => { if (document.hidden && mode === 1 && !paused && ready) pause(true); });
+document.addEventListener('visibilitychange', () => { if (document.hidden && mode === 1 && !paused && ready) pause(true); else if (audio.ctx && !paused) document.hidden ? audio.still() : audio.start(); });
+// A phone call or a locked screen can stop the sound for good; the next tap or key wakes it.
+for (const n of ['touchend', 'pointerup', 'keydown']) addEventListener(n, () => { if (audio.ctx && !paused && !document.hidden && audio.ctx.state !== 'running') audio.start(); }, true);
 $('play').onclick = begin; $('again').onclick = begin; $('go').onclick = () => { audio.start(); pause(false); };
 sens = +(keep('sens') || 1); lookBy = +(keep('look') || 1); $('sens').value = sens; const calm = keep('cam') ?? (matchMedia('(prefers-reduced-motion:reduce)').matches ? '1' : '0'); $('cam').value = calm; if (matchMedia('(pointer:coarse)').matches) setTouch(true); $('vol').value = audio.vol; $('res').value = keep('res') || '0';
-$('sens').oninput = e => { if (touch) { lookBy = +e.target.value; keep('look', lookBy); } else { sens = +e.target.value; keep('sens', sens); } }; $('cam').onchange = e => { keep('cam', e.target.value); game.input(10, +e.target.value, 0); }; $('vol').oninput = e => { audio.vol = +e.target.value; if (audio.out) audio.out.gain.value = audio.vol; keep('vol', audio.vol); }; $('res').onchange = e => { scale = 1; keep('res', e.target.value); };
+$('sens').oninput = e => { if (touch) { lookBy = +e.target.value; keep('look', lookBy); } else { sens = +e.target.value; keep('sens', sens); } }; $('cam').onchange = e => { keep('cam', e.target.value); game.input(10, +e.target.value, 0); }; $('view').onchange = e => seeFrom(e.target.value, true); $('vol').oninput = e => { audio.vol = +e.target.value; if (audio.out) audio.out.gain.value = audio.vol; keep('vol', audio.vol); }; $('res').onchange = e => { scale = 1; keep('res', e.target.value); };
 
 const WASM = '__WASM__';
 (async () => {
   if (!gl) return fail('This needs WebGL 2, and this browser has it switched off or missing.');
   try {
     const bytes = Uint8Array.from(atob(WASM), c => c.charCodeAt(0)); game = makeGame({ gl, module: await WebAssembly.compile(bytes), onText, audio });
-    let n = 0; while (n !== 1000) { const T = performance.now(); while (n !== 1000 && performance.now() - T < 14) n = game.step(); if (n !== 1000) $('bar').firstElementChild.style.width = Math.min(100, n / 44 * 100) + '%'; await new Promise(r => setTimeout(r)); }
-    ready = true; window.game = game; game.input(10, +$('cam').value, 0); $('bar').hidden = true; $('play').hidden = false; $('play').focus({ preventScroll: true }); requestAnimationFrame(frame);
+    let n = 0; while (n !== 1000) { const T = performance.now(); while (n !== 1000 && performance.now() - T < 14) n = game.step(); if (n !== 1000) $('bar').firstElementChild.style.width = Math.min(100, n / 47 * 100) + '%'; await new Promise(r => setTimeout(r)); }
+    ready = true; window.game = game; game.input(10, +$('cam').value, 0); seeFrom(keep('view') === '1' ? '1' : '0', true); $('bar').hidden = true; $('play').hidden = false; $('play').focus({ preventScroll: true }); requestAnimationFrame(frame);
   } catch (e) { console.error(e); fail('The game could not start: ' + e.message); }
 })();
 </script>

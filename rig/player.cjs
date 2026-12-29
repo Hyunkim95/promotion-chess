@@ -2,7 +2,7 @@
 // guard: 'human' sees a blow 0.25 s after its first sign and mistimes some; 'none' never defends; 'mash' presses block all the time; 'mashroll' presses roll all the time.
 exports.make = (r, { react = 0.22, err = 0.05, turn = 7, guard = 'human' } = {}) => {
   const { g, probe } = r; g.input(0, 0, -9); g.input(0, 0, 1.35 - 0.25); let pitch = -0.25, foe = -1, wait = 0, side = 1, t = 0, e = 0, blow = 0, see = 0, plan = 0, lead = 0;
-  const EYE = [1.62, 2.66, 2.72, 2.52, 3.5, 3.72], FAR = [3.3, 10, 9.6, 14.4, 12, 3.5];
+  const EYE = [1.62, 1.98, 2.08, 2.02, 2.24, 2.40], FAR = [3.3, 10, 9.6, 14.4, 12, 3.5];
   return dt => {
     t += dt; const s = probe(), me = s.subarray(8, 16), men = i => s.subarray(8 + i * 8, 16 + i * 8); if (!me[0] || s[0] !== 1) return s; const k = me[1];
     wait -= dt; if (wait <= 0 || foe < 0 || !men(foe)[0]) { wait = 0.4 + Math.random() * 0.4; e = (Math.random() - 0.5) * 2 * err; if (Math.random() < 0.3) side = -side; let b = 1e9; for (let i = 1; i < 12; i++) { const m = men(i); if (!m[0] || m[7] > 0.2) continue; const d = Math.hypot(m[2] - me[2], m[3] - me[3]) - (m[1] === 5 ? 6 : 0) + (i === foe ? -2 : 0) - (m[5] === 7 ? 5 : 0); if (d < b) { b = d; foe = i; } } }

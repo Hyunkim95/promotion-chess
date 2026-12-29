@@ -16,7 +16,8 @@ pub const FAR: [f32; 6] = [2.5, 10.0, 9.6, 14.4, 12.0, 1.3]
 pub const WIDE: [f32; 6] = [1.55, 3.0, 1.35, 1.6, 1.55, 2.9]
 pub const COOL: [f32; 6] = [0.36, 0.50, 0.50, 0.80, 0.45, 0.80]
 pub const SPEED: [f32; 6] = [6.6, 7.6, 7.4, 6.2, 8.6, 5.0]
-pub const EYE: [f32; 6] = [1.62, 2.66, 2.72, 2.46, 3.44, 3.72]
+/// Eyes sit closer together than the pieces' heads do, so that a high rank looks at the others and not over them.
+pub const EYE: [f32; 6] = [1.62, 1.98, 2.08, 2.02, 2.24, 2.40]
 pub const GIRTH: f32 = 0.78
 
 pub const FREE: u32 = 0
@@ -38,6 +39,10 @@ pub const ROLL_COOL: [f32; 6] = [0.9, 0.9, 0.9, 1.1, 0.9, 1.3]
 pub const GUARD_T: f32 = 0.26
 pub const OPEN_T: f32 = 0.46
 pub const STUN_T: [f32; 6] = [1.25, 1.25, 1.25, 1.25, 1.25, 1.0]
+/// The look that rests on the others' chests, a few steps away.
+pub const LEVEL: f32 = -0.05
+/// How long a fallen man's pieces take to gather again. Nobody can touch him, or be touched, until they have.
+pub const RISE: f32 = 0.95
 /// No blow on its way.
 pub const NEVER: f32 = 99.0
 
@@ -62,6 +67,9 @@ pub struct Man {
     cool: f32 = 0.0
     safe: f32 = 1.5
     back: f32 = 0.0
+    /// Coming back: the pieces are gathering at `spot`.
+    rising: bool = false
+    spot: V3 = V3 {}
     pop: f32 = 0.0
     hurt: f32 = 0.0
     hit: u32 = 0
@@ -126,6 +134,37 @@ pub struct G {
     winner: u64 = 0
     over: f32 = 0.0
     killer: u64 = 0
+    /// The player's time out. See killcam.blood.
+    /// Seen from over the shoulder; `view` is how far the camera has moved there.
+    third: bool = false
+    view: f32 = 0.0
+    arm: f32 = 4.0
+    dead: bool = false
+    filming: bool = false
+    tip: str = ""
+    dead_t: f32 = 0.0
+    dead_long: f32 = 4.0
+    glide: f32 = 1.0
+    pale: f32 = 0.0
+    fell_at: V3 = V3 {}
+    fell_as: u32 = 0
+    kill_as: u32 = 0
+    chosen: bool = false
+    cam_yaw: f32 = 0.0
+    cam_pitch: f32 = 0.0
+    age: f32 = 0.0
+    wrote: f32 = -1.0
+    blow_at: f32 = 0.0
+    told: f32 = 0.0
+    next: u64 = 0
+    when: Vec<f32> = []
+    were: Vec<Man> = []
+    stood: Vec<f32> = []
+    heard: Vec<Heard> = []
+    cast: Vec<Man> = []
+    walls: Vec<f32> = []
+    pieces: Vec<Shard> = []
+    smoke: Vec<Puff> = []
     eye: V3 = V3 {}
     eye_h: f32 = 1.5
     roll: f32 = 0.0
@@ -223,9 +262,20 @@ pub fn G.start(mut g: G) {
     g.held = false
     g.dirty = true
     g.eye_h = EYE[0]
+    g.men[0].pitch = LEVEL
     g.say("", "")
     g.crowned = MEN
     g.call = NO_CALL
+    g.dead = false
+    g.chosen = false
+    g.pale = 0.0
+    g.when.clear()
+    g.were.clear()
+    g.stood.clear()
+    g.heard.clear()
+    g.next = 0
+    g.age = 0.0
+    g.wrote = -1.0
     g.announce(0, "Every kill counts. ${NEEDS[0]} makes you a knight.")
 }
 
@@ -293,7 +343,7 @@ pub fn G.shatter(mut g: G, i: u64, push: V3) {
     }
     g.dust(m.p, 9, 3.0, 0.7)
     g.sparks(m.p.add(v3(0.0, height(m.kind) * 0.5, 0.0)), 26, 9.0, true)
-    g.sound(S_BREAK, m.p, 1.0, 1.25 - m.kind.to_f32() * 0.09)
+    g.sound(if m.kind == ROOK || m.kind == KING { S_BREAK_BIG } else { S_BREAK }, m.p, 1.0, if m.kind == ROOK { 1.0 } else { 1.12 - m.kind.to_f32() * 0.05 })
 }
 
 fn near(g: G, p: V3) -> f32 { sat(1.0 - g.eye.sub(p).length() / 26.0) }
@@ -309,7 +359,7 @@ pub fn G.smash(mut g: G, k: u64, push: V3) {
         g.shards.push(Shard { mesh: RUBBLE + n % 4, mat: 2.0, p: b.c.add(q).add(v3(0.0, 1.0, 0.0)), v: q.scale(2.4).add(push.scale(0.3 + 0.7 * next_rand(mut g.rnd))).add(v3(0.0, 2.6, 0.0)), ax: v3(rnd(mut g), rnd(mut g), rnd(mut g)).unit(), an: rnd(mut g) * 3.0, spin: 3.0 + 6.0 * next_rand(mut g.rnd), life: 3.2 + 1.6 * next_rand(mut g.rnd), heat: 0.0, size: 0.55 + 0.6 * next_rand(mut g.rnd), seed: next_rand(mut g.rnd), rest: 0.3 })
     }
     g.dust(v3(b.c.x, 0.4, b.c.z), 14, 4.4, 1.2)
-    g.sound(S_BREAK, b.c, 1.0, 0.62)
+    g.sound(S_SMASH, b.c, 1.0, 1.0)
     g.shake = maxf(g.shake, 0.5 * near(g, b.c))
 }
 
@@ -335,6 +385,7 @@ pub fn G.strike(mut g: G, i: u64, j: u64, dir: V3) {
         g.dirty = true
         return
     }
+    let (bits, dust) = (g.shards.len(), g.puffs.len())
     g.shatter(j, push)
     let was = t.kind
     g.men[j].live = false
@@ -352,7 +403,8 @@ pub fn G.strike(mut g: G, i: u64, j: u64, dir: V3) {
     g.feed_t = 0.0
     g.dirty = true
     if was == KING {
-        g.sound(S_BELL, g.eye, 0.7, 0.7)
+        // The hunt is over: the king falls where he stood, and everyone hears it.
+        g.sound(S_FALL, g.eye, 0.9, 1.0)
         if !g.calling() { g.say("${NAMES[j]} lost the crown", if i == 0 { "You brought the king down." } else { "${NAMES[i]} brought the king down." }) }
     }
     if i == 0 {
@@ -367,11 +419,13 @@ pub fn G.strike(mut g: G, i: u64, j: u64, dir: V3) {
     }
     if j == 0 {
         g.killer = i
+        g.fall(i, was, bits, dust)
         g.red = 1.0
         g.shake = 1.0
         g.slow = 0.35
         g.announce(CALL_FALL, if was == PAWN { "${NAMES[i]} got you. ${g.why}" } else { "${NAMES[i]} took you down as a ${LOW[was.to_u64()]}. ${g.why} Back to pawn." })
         g.why = ""
+        g.sound(S_DEATH, g.eye, 1.0, 1.0)
     }
     if g.men[i].kind == KING && g.men[i].prog >= NEEDS[5] {
         if g.mode == 0 { g.men[i].kind = PAWN
@@ -383,8 +437,8 @@ pub fn G.strike(mut g: G, i: u64, j: u64, dir: V3) {
         g.over = 0.0
         g.slow = 0.12
         g.flash = 0.6
-        g.sound(S_BELL, g.eye, 1.0, 0.5)
-        g.sound(S_SLAM, g.eye, 1.0, 0.7)
+        g.sound(S_FALL, g.eye, 1.0, 1.0)
+        if i == 0 { g.sound(S_WIN, g.eye, 1.0, 1.0) }
         g.say("", "")
         g.call = NO_CALL
         if i == 0 { g.announce(CALL_WIN, "") }
@@ -494,6 +548,8 @@ fn G.promote(mut g: G, i: u64) {
     let m = g.men[i]
     if !m.live || m.kind == KING || m.prog < NEEDS[m.kind.to_u64()] || m.st == STRIKE || m.st == ROLL || g.mode == 2 { return }
     let k = m.kind + 1
+    // Taller eyes look a little further down, so that the view stays on the same foe.
+    if i == 0 { g.men[0].pitch = clamp(m.pitch - (EYE[k.to_u64()] - EYE[m.kind.to_u64()]) / 8.0, -1.35, 1.2) }
     g.men[i].kind = k
     g.men[i].prog = 0
     g.men[i].hp = HP[k.to_u64()]
@@ -504,7 +560,7 @@ fn G.promote(mut g: G, i: u64) {
     g.dirty = true
     g.dust(m.p, 8, 4.0, 0.8)
     g.sparks(m.p.add(v3(0.0, 1.4, 0.0)), 24, 8.0, false)
-    g.sound(S_UP, m.p, if i == 0 { 1.0 } else { 0.45 }, 0.9 + 0.07 * k.to_f32())
+    g.sound(S_UP, m.p, if i == 0 { 1.0 } else { 0.45 }, 1.0)
     if i == 0 {
         g.flash = 0.5
         g.kick = 1.4
@@ -564,9 +620,8 @@ fn G.begin(mut g: G, i: u64) {
     g.men[i].wind = WIND[m.kind.to_u64()] + m.wind_x
     g.blows += 1
     g.men[i].blow = g.blows
-    if m.kind == ROOK { g.sound(S_CHARGE, m.p, 0.7, 1.2) }
     // The player hears a blow that is meant for them, from the side it comes from.
-    if i != 0 && blow_on(g, i, 0) < NEVER { g.sound(S_TELL, m.p, 1.6, if m.kind == ROOK { 0.55 } else { 1.0 }) }
+    if i != 0 && blow_on(g, i, 0) < NEVER { g.sound(if m.kind == ROOK { S_TELL_ROOK } else { S_TELL }, m.p, if m.kind == ROOK { 2.0 } else { 1.6 }, 1.0) }
 }
 
 /// The way a man's blow goes and where it ends.
@@ -630,8 +685,8 @@ fn G.launch(mut g: G, i: u64) {
     m.dir = dir
     m.to = to
     g.men[i] = m
-    let id = match m.kind { 0 => S_STAB, 3 => S_CHARGE, 5 => S_STAB, _ => S_DASH }
-    g.sound(id, m.p, 0.9, if m.kind == KING { 0.55 } else { 1.0 })
+    let id = match m.kind { 0 => S_STAB, 1 => S_LEAP, 2 => S_DASH, 3 => S_CHARGE, 4 => S_QUEEN, _ => S_SWEEP }
+    g.sound(id, m.p, if i == 0 { 0.8 } else { 0.9 }, 1.0)
     if i == 0 { g.kick = maxf(g.kick, if m.kind == PAWN { 0.4 } else { 1.0 }) }
 }
 
@@ -641,7 +696,7 @@ fn G.land(mut g: G, i: u64) {
     if k == KNIGHT || k == QUEEN {
         let r: f32 = if k == KNIGHT { WIDE[1] } else { 2.4 }
         g.dust(m.p, 12, 6.0, 0.9)
-        g.sound(S_SLAM, m.p, if k == KNIGHT { 1.0 } else { 0.6 }, 1.1)
+        g.sound(S_SLAM, m.p, if k == KNIGHT { 1.0 } else { 0.55 }, if k == KNIGHT { 1.0 } else { 1.2 })
         g.shake = maxf(g.shake, (if i == 0 { 0.8 } else { 0.7 }) * near(g, m.p))
         for j in 0..MEN {
             if j == i || (m.hit >> j.to_u32()) & 1 == 1 { continue }
@@ -746,7 +801,16 @@ fn solid(g: G, p0: V3) -> V3 {
 fn G.body(mut g: G, i: u64, dt: f32) {
     let m = g.men[i]
     if !m.live {
+        // The player's own way back is in killcam.blood.
+        if i == 0 && g.dead { return }
         g.men[i].back -= dt
+        if m.back - dt < RISE && !m.rising && g.mode == 1 {
+            let at = g.quiet(i)
+            g.men[i].spot = at
+            g.men[i].rising = true
+            g.sound(S_REJOIN, at, 0.40, 1.35)
+        }
+        if m.rising { g.gather_light(i, m.spot, dt) }
         if m.back - dt <= 0.0 { g.spawn(i) }
         return
     }
@@ -820,7 +884,7 @@ fn G.body(mut g: G, i: u64, dt: f32) {
         if idle && m.guard && m.gcool <= 0.0 {
             g.men[i].st = GUARD
             g.men[i].t = 0.0
-            g.sound(S_STAB, m.p, if i == 0 { 0.7 } else { 0.4 }, 1.5)
+            g.sound(S_GUARD, m.p, if i == 0 { 0.8 } else { 0.4 }, 1.0)
         } else {
             if m.st == FREE && m.fire && m.cool <= 0.0 { g.begin(i) }
         }
@@ -858,29 +922,74 @@ fn G.help_aim(mut g: G, dt: f32) {
     if best < NEVER { g.men[0].yaw = m.yaw + clamp(by, -3.2 * dt, 3.2 * dt) }
 }
 
-fn G.spawn(mut g: G, i: u64) {
-    // The quietest of a few corners.
+/// The quietest of a few corners.
+fn G.quiet(mut g: G, i: u64) -> V3 {
     let best = v3(0.0, 0.0, 0.0)
     let far: f32 = -1.0
     for _k in 0..10u32 {
         let p = v3(rnd(mut g) * (HALF - 1.6), 0.0, rnd(mut g) * (HALF - 1.6))
         if block_at(g, p, 1.0).is_some() { continue }
         let d: f32 = 99.0
-        for j in 0..MEN { if j != i && g.men[j].live { d = minf(d, g.men[j].p.flat_to(p)) } }
+        for j in 0..MEN { if j != i && (g.men[j].live || g.men[j].rising) { d = minf(d, (if g.men[j].live { g.men[j].p } else { g.men[j].spot }).flat_to(p)) } }
         if d > far { far = d
             best = p }
     }
+    best
+}
+
+fn G.spawn(mut g: G, i: u64) {
+    let up = g.men[i].rising
+    let best = if up { g.men[i].spot } else { g.quiet(i) }
     let o = g.men[i]
     g.men[i] = Man { kind: o.kind, hp: HP[o.kind.to_u64()], prog: o.prog, kills: o.kills, deaths: o.deaths, p: best, yaw: std.f32.atan2(-best.x, best.z), skill: o.skill, side: o.side, safe: 1.6, pop: 0.8 }
     g.dust(best, 6, 2.5, 0.7)
+    if up && i != 0 { g.risen(best, 0.6) }
     if i == 0 {
-        g.flash = 0.35
+        g.flash = if g.calm { 0.0 } else { 0.35 }
         g.red = 0.0
         g.dirty = true
+        if g.dead { g.pale = 1.0
+            if g.call == CALL_FALL { g.call = NO_CALL } }
+        g.dead = false
+        g.chosen = false
+        g.press = 0.0
+        g.press_roll = 0.0
+        g.press_guard = 0.0
+        g.eye_h = EYE[0]
+        g.men[0].pitch = LEVEL
     }
 }
 
+/// Stone and dust fall and settle.
+fn tumble(mut shards: Vec<Shard>, mut puffs: Vec<Puff>, dt: f32) {
+    for s in mut shards {
+        s.life -= dt
+        s.heat = maxf(0.0, s.heat - dt * 0.55)
+        s.v.y -= 19.0 * dt
+        s.p = s.p.madd(s.v, dt)
+        s.an += s.spin * dt
+        if s.p.y < s.rest && std.f32.abs(s.p.x) < HALF + 0.3 && std.f32.abs(s.p.z) < HALF + 0.3 {
+            s.p.y = s.rest
+            s.v = v3(s.v.x * 0.62, if s.v.y < -1.2 { -s.v.y * 0.34 } else { 0.0 }, s.v.z * 0.62)
+            s.spin *= 0.55
+        }
+        if s.life < 0.7 { s.p.y -= dt * 0.7 }
+    }
+    shards.retain { s => s.life > 0.0 && s.p.y > -3.0 }
+    for p in mut puffs {
+        p.life -= dt
+        p.p = p.p.madd(p.v, dt)
+        let k = std.f32.exp(-p.drag * dt)
+        p.v = p.v.scale(k)
+        if p.kind > 0.5 { p.v.y -= 12.0 * dt }
+        p.size += p.grow * dt
+    }
+    puffs.retain { p => p.life > 0.0 }
+}
+
 pub fn G.tick(mut g: G, real: f32) {
+    let heard = g.noises.len()
+    g.pale = maxf(0.0, g.pale - real * 2.6)
     g.time += real
     g.shake = maxf(0.0, g.shake - real * 2.4)
     g.kick = ease(g.kick, 0.0, 6.0, real)
@@ -890,13 +999,14 @@ pub fn G.tick(mut g: G, real: f32) {
     g.call_t += real
     if g.crowned < MEN {
         let k = g.men[g.crowned]
-        if g.mode != 1 || !k.live || k.kind != KING { g.crowned = MEN } else { if g.call == NO_CALL || g.call_t >= g.call_long {
+        if g.mode != 1 || !k.live || k.kind != KING { g.crowned = MEN } else { if !g.dead && (g.call == NO_CALL || g.call_t >= g.call_long) {
             let i = g.crowned
             g.crowned = MEN
             g.call_king = i
             g.announce(CALL_KING, "${NAMES[i]} is king. ${NEEDS[5] - k.prog} more ${if NEEDS[5] - k.prog == 1 { "kill" } else { "kills" }} and they win.")
         } }
     }
+    g.view = ease(g.view, if g.third { 1.0 } else { 0.0 }, if g.calm { 60.0 } else { 11.0 }, real)
     g.eye_h = ease(g.eye_h, if g.men[0].live { EYE[g.men[0].kind.to_u64()] } else { 0.42 }, if g.men[0].live { 10.0 } else { 7.0 }, real)
     g.feed_t += real
     let dt = real
@@ -969,30 +1079,9 @@ pub fn G.tick(mut g: G, real: f32) {
             }
         }
     }
-    // Stone and dust.
-    for s in mut g.shards {
-        s.life -= dt
-        s.heat = maxf(0.0, s.heat - dt * 0.55)
-        s.v.y -= 19.0 * dt
-        s.p = s.p.madd(s.v, dt)
-        s.an += s.spin * dt
-        if s.p.y < s.rest && std.f32.abs(s.p.x) < HALF + 0.3 && std.f32.abs(s.p.z) < HALF + 0.3 {
-            s.p.y = s.rest
-            s.v = v3(s.v.x * 0.62, if s.v.y < -1.2 { -s.v.y * 0.34 } else { 0.0 }, s.v.z * 0.62)
-            s.spin *= 0.55
-        }
-        if s.life < 0.7 { s.p.y -= dt * 0.7 }
-    }
-    g.shards.retain { s => s.life > 0.0 && s.p.y > -3.0 }
-    for p in mut g.puffs {
-        p.life -= dt
-        p.p = p.p.madd(p.v, dt)
-        let k = std.f32.exp(-p.drag * dt)
-        p.v = p.v.scale(k)
-        if p.kind > 0.5 { p.v.y -= 12.0 * dt }
-        p.size += p.grow * dt
-    }
-    g.puffs.retain { p => p.life > 0.0 }
+    tumble(mut g.shards, mut g.puffs, dt)
+    g.remember(dt, heard)
+    g.dead_tick(real)
 }
 
 fn bench_match(seed: u32) -> (f32, u64, u32) {

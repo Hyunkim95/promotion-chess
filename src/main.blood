@@ -49,15 +49,19 @@ pub fn bc_input(h: u64, kind: u32, x: f32, y: f32) {
     }
     if kind == 1 { r.game.mx = x
         r.game.my = y }
-    if kind == 2 { r.game.held = x > 0.5
-        if x > 0.5 { r.game.press = 0.18 } }
+    // A press that skips the kill cam is not a blow.
+    if kind == 2 { r.game.held = x > 0.5 && !r.game.dead
+        if x > 0.5 && !r.game.dead { r.game.press = 0.18 } }
     if kind == 3 { r.game.auto = false
         r.game.start() }
     if kind == 8 { r.game.press_roll = 0.18 }
     if kind == 9 { r.game.press_guard = 0.10 }
     if kind == 10 { r.game.calm = x > 0.5 }
     if kind == 11 { r.game.assist = x > 0.5 }
-    if kind == 4 { r.game.men[0].hop = true }
+    if kind == 21 { r.game.third = x > 0.5
+        if y > 0.5 { r.game.view = x } }
+    if kind == 20 { r.game.skip_cam() }
+    if kind == 4 { if r.game.dead { r.game.skip_cam() } else { r.game.men[0].hop = true } }
     if kind == 5 { r.game.mode = 0 }
     // Test rig only: stand at a given rank.
     if kind == 7 { r.game.men[0].kind = x.to_u32()
@@ -108,6 +112,11 @@ pub fn bc_probe(h: u64, mut out: [f32]) {
         // The announcer: what is up, and how long it has been.
         out[112] = g.call.to_f32()
         out[113] = g.call_t
+    }
+    if out.len() >= 120 {
+        // The kill cam: what it shows, how long the player has been out, who did it and as what, and where the player will be back.
+        let q: [f32; 6] = [g.showing().to_f32(), if g.dead { g.dead_t } else { -1.0 }, g.killer.to_f32(), g.kill_as.to_f32(), g.dead_long, g.men[0].deaths.to_f32()]
+        for j in 0..6u64 { out[114 + j] = q[j] }
     }
     std.hot.box_put(h, move r)
 }

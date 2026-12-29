@@ -1,0 +1,11 @@
+// Whole matches by the simulated player: every fall must play the fall, the replay and the way back, in that order, and nothing may touch the player until after. deaths.cjs [matches] [seed skips] [share of falls skipped]
+(async () => { const r = await require('./rig.cjs').open(64, 36), pp = r.g.ex.blood_alloc(480, 16) >>> 0, look = () => { r.g.ex.bc_probe(r.g.h, pp, 120); return new Float32Array(r.g.mem.buffer, pp, 120).slice(); }, N = +process.argv[2] || 6, share = +(process.argv[4] ?? 0.3), dt = 1 / 60;
+  let falls = 0, whole = 0, skipped = 0, bad = [], cut = 0, soon = 1e9, outs = [], quick = [], botUps = 0, minSafe = 9, killers = [0, 0, 0, 0, 0, 0], times = 0, bot = {};
+  for (let m = 0; m < N; m++) { r.g.input(3, 0, 0); for (let i = 0; i < m * 41 + (+process.argv[3] || 0); i++) r.skip(dt); const play = require('./player.cjs').make(r); let seq = '', t = 0, skip = false, back = -1, was = look();
+    for (let i = 0; i < 60 * 330; i++) { play(dt); if (skip && was[114] === 2) r.g.input(20, 0, 0); r.skip(dt); const p = look(); times += dt;
+      if (was[8] && !p[8] && p[0] === 1) { falls++; seq = ''; t = 0; skip = Math.random() < share; killers[p[117]]++; if (back >= 0) soon = Math.min(soon, i * dt - back); if (p[119] !== was[119] + 1) bad.push('deaths ' + was[119] + ' ' + p[119]); }
+      if (!p[8] && p[0] === 1) { t += dt; if (!seq.endsWith(p[114])) seq += p[114]; if (p[119] !== was[119] && was[8] === 0) bad.push('hurt while out'); }
+      if (!was[8] && p[8] && p[0] === 1 && seq) { back = i * dt; minSafe = Math.min(minSafe, p[15]); (skip ? quick : outs).push(t); seq === '123' ? (skip ? skipped++ : whole++) : bad.push('order ' + seq); if (p[9] !== 0) bad.push('rank ' + p[9]); seq = ''; }
+      if (p[0] === 2) { if (seq) { cut++; r.skip(dt); if (look()[114] !== 0) bad.push('film after the end'); } break; } was = p; } }
+  const mid = a => a.length ? a.sort((x, y) => x - y)[a.length >> 1].toFixed(2) : '-', ends = a => a.length ? a[0].toFixed(2) + ' to ' + a.at(-1).toFixed(2) : '-';
+  console.log(JSON.stringify({ matches: N, falls, whole, wholeSecs: mid(outs) + ' (' + ends(outs) + ')', skipped, skippedSecs: mid(quick) + ' (' + ends(quick) + ')', matchEndedWhileOut: cut, shieldOnReturn: minSafe.toFixed(2), soonestNextFall: +soon.toFixed(2), killersByRank: killers.join(), bad })); process.exit(bad.length ? 1 : 0); })();

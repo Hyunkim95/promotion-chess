@@ -19,7 +19,7 @@ pub extern service Js {
     fn state(depth: u32, write: u32, blend: u32, close: u32) = "js_state"
     fn text(slot: u32, s: [u8]) = "js_text"
     fn sample(id: u32, v: [f32], rate: f32) = "js_sample"
-    fn play(id: u32, gain: f32, rate: f32, pan: f32) = "js_play"
+    fn play(id: u32, gain: f32, rate: f32, pan: f32, far: f32) = "js_play"
 }
 
 pub const RUBBLE: u32 = 90
@@ -34,7 +34,9 @@ const CARD: u64 = 101
 const CUBE: u64 = 102
 /// Rougher copies of the pieces, for shadows and reflections.
 const PLAIN: u64 = 103
-const TIARA: u64 = 109
+/// The rook's: a tower on a stick.
+const MAUL: u64 = 109
+const HAND: u64 = 119
 const MESHES: u64 = 103
 
 /// Three axes.
@@ -67,6 +69,8 @@ pub struct R {
     p_depth: u32 = 0
     p_puff: u32 = 0
     beams: Vec<f32> = []
+    maul: Vec<f32> = []
+    own: Vec<f32> = []
     p_down: u32 = 0
     p_up: u32 = 0
     p_rays: u32 = 0
@@ -81,6 +85,14 @@ pub struct R {
     t_glow: [u32; 6] = [0; 6]
     sun: V3 = V3 {}
     fov: f32 = 1.2
+    /// Chance for the ears only, so that sound never changes a match.
+    ear: u32 = 2463534242
+    feet: [f32; 12] = [0.0; 12]
+    settle: f32 = 7.0
+    /// What the kill cam showed a frame ago, the number it was on, and whether the pieces have been heard.
+    shown: u32 = 0
+    count: f32 = 0.0
+    joined: bool = false
     sculptor: Sculptor
 }
 
@@ -222,11 +234,48 @@ fn sword(p: V3) -> f32 {
     minf(guard, minf(grip, sd_ball(p, v3(0.0, 0.0, 0.40), 0.07)))
 }
 
+fn maul(p: V3) -> f32 {
+    let haft = sd_bone(p, v3(0.0, 0.0, -0.75), v3(0.0, 0.0, 0.38), 0.042, 0.036)
+    // The head is the rook's own: a drum with a rim cut into teeth, struck end up.
+    let r = hyp(p.x, p.z + 0.92)
+    let drum = maxf(r - 0.185 - 0.03 * smooth(0.10, 0.26, std.f32.abs(p.y)), std.f32.abs(p.y) - 0.30)
+    let a = std.f32.atan2(p.x, p.z + 0.92)
+    let cut = maxf(maxf(0.20 - std.f32.abs(p.y), 0.10 - r), 0.028 - std.f32.abs(std.f32.sin(a * 2.0)) * 0.09)
+    let bowl = maxf(r - 0.125, 0.225 - std.f32.abs(p.y))
+    drum = smax(drum, -bowl, 0.012)
+    if std.f32.abs(p.y) > 0.20 && std.f32.abs(std.f32.sin(a * 2.0)) < 0.30 { drum = maxf(drum, 0.235 - std.f32.abs(p.y)) }
+    let _ = cut
+    minf(smin(haft, drum, 0.03), sd_ball(p, v3(0.0, 0.0, 0.40), 0.06)) * 0.85
+}
+
+/// A marble hand round a grip at the origin, and the arm behind it.
+fn hand(p: V3) -> f32 {
+    let palm = sd_bone(p, v3(0.045, -0.035, 0.05), v3(0.04, -0.035, 0.17), 0.058, 0.054)
+    let d = palm
+    for i in 0..4u32 {
+        let z = 0.028 + i.to_f32() * 0.046
+        let a = sd_bone(p, v3(0.055, 0.028, z), v3(-0.030, 0.052, z + 0.004), 0.026, 0.024)
+        a = smin(a, sd_bone(p, v3(-0.030, 0.052, z + 0.004), v3(-0.056, -0.012, z + 0.006), 0.024, 0.020), 0.01)
+        d = smin(d, a, 0.012)
+    }
+    // The thumb lies along the grip.
+    d = smin(d, sd_bone(p, v3(0.02, -0.055, 0.15), v3(-0.035, -0.045, 0.03), 0.028, 0.020), 0.015)
+    let wrist = v3(0.085, -0.10, 0.27)
+    let elbow = v3(0.26, -0.46, 1.02)
+    d = smin(d, sd_bone(p, v3(0.05, -0.04, 0.15), wrist, 0.052, 0.047), 0.03)
+    d = smin(d, sd_bone(p, wrist, elbow, 0.050, 0.105), 0.03)
+    // A turned cuff, like the collars the pieces wear.
+    let q = elbow.sub(wrist).unit()
+    let s = p.sub(wrist).dot(q)
+    let r = p.sub(wrist).madd(q, -s).length()
+    smin(d, hyp(r - 0.062, s - 0.05) - 0.022, 0.012) * 0.9
+}
+
 fn send(s: Shape) needs { Js } { let _ = Js.mesh(s.v, s.i) }
 
 // ---- Start-up, a piece at a time so the page can show how far it is ----
 
-pub const STEPS: u32 = 44
+pub const STEPS: u32 = 47
 
 pub fn R.load(mut r: R) -> u32 needs { Js } {
     let s = r.boot
@@ -268,18 +317,27 @@ pub fn R.load(mut r: R) -> u32 needs { Js } {
         send(card())
         send(cube())
         for k in 0..6u32 { send(r.sculptor.whole(k, 0.08)) }
-        // A queen's own view has the crown but not the pearl she looks out from.
-        let bare = r.sculptor
-        send(skin(v3(-0.72, 2.7, -0.72), v3(0.72, 3.34, 0.72), 0.022, { p => maxf(bare.piece(QUEEN, p), 0.42 - hyp(p.x, p.z)) }, { p => maxf(bare.piece(QUEEN, p), 0.42 - hyp(p.x, p.z)) }))
+        send(skin(v3(-0.30, -0.34, -1.30), v3(0.30, 0.34, 0.46), 0.022, { p => maul(p) }, { p => maul(p) }))
     }
     if s == 22 { r.shaders() }
     if s == 23 { r.bake() }
-    if s >= 24 && s < 24 + SOUNDS {
-        let v = synth(s - 24)
-        Js.sample(s - 24, v, RATE)
+    if s >= 24 && s < 30 {
+        let v = synth(MADE[(s - 24).to_u64()])
+        Js.sample(MADE[(s - 24).to_u64()], v, RATE)
+    }
+    if s >= 30 && s < 30 + STEMS {
+        let v = stem(s - 30)
+        Js.sample(MUSIC + s - 30, v.l, SLOW)
+        Js.sample(MUSIC + s - 30 + 100, v.r, SLOW)
+    }
+    if s == 38 {
+        let v = echo()
+        Js.sample(ECHO, v.l, RATE)
+        Js.sample(ECHO + 100, v.r, RATE)
     }
     if s == 40 { r.scenery() }
-    if s == 42 { emblem_parts() }
+    if s == 42 { emblem_parts()
+        send(skin(v3(-0.16, -0.62, -0.02), v3(0.40, 0.14, 1.10), 0.014, { p => hand(p) }, { p => hand(p) })) }
     if s >= STEPS { return 1000 }
     r.boot
 }
@@ -394,19 +452,23 @@ fn half_of(a: u32, k: u32) -> u32 { let q = a / k
 fn R.gather(mut r: R, look: Axes) {
     for l in mut r.lists { l.clear() }
     r.beams.clear()
+    r.maul.clear()
+    r.own.clear()
     for i in 0..MEN {
         let m = r.game.men[i]
-        if !m.live { continue }
-        let mine = i == 0 && r.game.mode == 1 && !r.game.auto
+        if !m.live { if m.rising && r.game.mode == 1 { r.rise(i, m) }
+            continue }
+        let mine = r.game.mine(i)
         // Pawns, bishops and kings would only see the inside of their own heads.
-        if mine && (m.kind == PAWN || m.kind == BISHOP || m.kind == KING || r.game.eye_h < EYE[m.kind.to_u64()] - 0.10) { continue }
-        if mine && m.st >= ROLL && m.st != STUN { continue }
         let k = m.kind.to_u64()
+        // One's own body would only be the inside of a head. It still throws its shadow.
+        if mine { put(mut r.own, heading(m.yaw), m.p, one(1.0), stone(i), 0.0, 0.0, 0.0)
+            continue }
         let a = heading(m.yaw)
         let fast = sat(hyp(m.v.x, m.v.z) / 6.0)
         let p = m.p
         let s = one(1.0)
-        if !mine {
+        {
             let step = std.f32.sin(m.walk * 1.9)
             if m.st == FREE || m.st == REST {
                 p.y += std.f32.abs(step) * 0.13 * fast
@@ -457,6 +519,7 @@ fn R.gather(mut r: R, look: Axes) {
                     }
                 }
             }
+            if r.game.self_of(i) && m.st != GUARD && m.st != OPEN && m.st != ROLL { r.carry(m) }
             if m.hurt > 0.0 { a = a.turned(a.z, std.f32.sin(m.hurt * 30.0) * 0.12 * m.hurt) }
         }
         if m.pop > 0.0 {
@@ -464,22 +527,25 @@ fn R.gather(mut r: R, look: Axes) {
             s = v3(s.x * q, s.y * (1.0 + 0.2 * std.f32.sin(m.pop * std.f32.PI)), s.z * q)
         }
         let glow: f32 = if m.st == WINDUP { 0.35 + 0.65 * sat(m.t / maxf(m.wind, 0.01)) } else { if m.st == STRIKE { 0.8 } else { maxf(m.hurt, if HP[k] > 1 && m.hp < HP[k] { 0.25 } else { 0.0 }) } }
-        if mine {
-            glow = 0.0
-            if m.kind == QUEEN { put(mut r.lists[k], a, v3(0.0, -99.0, 0.0), s, 0.0, 0.0, 0.0, 1.0)
-                continue }
-        }
-        if m.safe > 0.0 && !mine { glow = maxf(glow, 0.0) }
         put(mut r.lists[k], a, p, s, stone(i), glow, i.to_f32() * 0.37, if m.kind >= QUEEN { 1.0 } else { 0.0 })
     }
     for b in r.game.blocks {
         if b.up > 0.02 { put(mut r.lists[BLOCK], heading(std.f32.floor(b.c.x * 3.1 + b.c.z) * std.f32.HALF_PI), v3(b.c.x, (b.up - 1.0) * 2.1, b.c.z), one(1.0), 2.0, 0.0, hash3(b.c.x.to_i32(), 1, b.c.z.to_i32()), 0.0) }
     }
-    for s in r.game.shards {
+    // In the kill cam only what broke off the player flies, and only once the blow has landed.
+    let past = r.game.filming
+    let done = !past || r.game.recall() > r.game.blow_at
+    let eye = r.game.eye
+    // Nothing of one's own may lie across the view while one falls.
+    let shy = r.game.showing() == 1 && r.game.view < 0.35
+    for s in if past { r.game.pieces } else { r.game.shards } {
+        if !done { break }
+        if shy && s.p.sub(eye).length() < 1.3 { continue }
         let a = heading(s.seed).turned(s.ax, s.an)
         put(mut r.lists[s.mesh.to_u64()], a, s.p, one(s.size), s.mat, s.heat, s.seed, 0.0)
     }
-    for p in r.game.puffs {
+    for p in if past { r.game.smoke } else { r.game.puffs } {
+        if !done { break }
         let u = sat(p.life / p.full)
         let l = v3(0.0, 0.0, 0.0)
         if p.kind > 0.5 { l = p.v.scale(0.028) }
@@ -490,7 +556,7 @@ fn R.gather(mut r: R, look: Axes) {
     // A shaft of light stands on every king.
     for i in 0..MEN {
         let m = r.game.men[i]
-        if m.kind != KING || !m.live || i == 0 && r.game.mode == 1 { continue }
+        if m.kind != KING || !m.live || r.game.self_of(i) { continue }
         // Wider with distance, so that it reads as well from the far side; open above the head, so that it never hides him up close.
         let far = m.p.flat_to(r.game.eye)
         let wide = 0.55 + 0.050 * far
@@ -511,6 +577,61 @@ fn R.gather(mut r: R, look: Axes) {
         for v in q { r.lists[CARD].push(v) }
     }
 }
+/// A man coming back: his pieces lift off the board, swing in and close up from the foot, light in the cracks.
+fn R.rise(mut r: R, i: u64, m: Man) {
+    let u = sat(1.0 - m.back / RISE)
+    if i == 0 && !r.game.filming && (r.game.calm || r.game.view < 0.35 && u > 0.88) { return }
+    let yaw = std.f32.atan2(-m.spot.x, m.spot.z)
+    let (s, c) = std.f32.sin_cos(yaw)
+    // Once the last piece is home he is whole again, and the light dies down.
+    if u >= WHOLE { put(mut r.lists[PAWN.to_u64()], heading(yaw), m.spot, one(1.0), stone(i), 0.8 * (1.0 - smooth(WHOLE, 1.0, u)), i.to_f32() * 0.37, 0.0) }
+    for n in 0..SHARDS {
+        if u >= WHOLE { break }
+        let (nn, ii) = (n.to_i32(), i.to_i32())
+        let q = shard_seed(PAWN, n)
+        let end = v3(q.x * c - q.z * s, q.y, q.x * s + q.z * c)
+        let wait = n.to_f32() / SHARDS.to_f32() * 0.34
+        let e = sat((u / WHOLE - wait) / 0.66)
+        e = e * e * (3.0 - 2.0 * e)
+        let a = hash3(nn, ii, 3) * std.f32.TAU + (1.0 - e) * 2.2
+        let far = (1.3 + 1.6 * hash3(nn, ii, 4)) * (1.0 - e)
+        let p = m.spot.add(v3(end.x * e + std.f32.cos(a) * far, mixf(0.12, end.y, e) + std.f32.sin(e * std.f32.PI) * (0.4 + 0.6 * hash3(nn, ii, 5)), end.z * e + std.f32.sin(a) * far))
+        let ax = v3(hash3(nn, ii, 6) - 0.5, hash3(nn, ii, 7) - 0.5, hash3(nn, ii, 8) - 0.5).unit()
+        let heat = mixf(0.25, 0.8, e)
+        put(mut r.lists[6 + n], heading(yaw).turned(ax, (1.0 - e) * (4.0 + 4.0 * hash3(nn, ii, 9))), p, one(smooth(0.0, 0.10, u)), stone(i), heat, 0.0, 0.0)
+    }
+    // A pool of light under him, brightest as he closes.
+    let g = smooth(0.0, WHOLE, u) * (1.0 - smooth(WHOLE, 1.0, u))
+    let q: [f32; 16] = [m.spot.x, 0.55, m.spot.z, 1.1, 3.0, 1.6, 0.6, 0.26 * g, 0.0, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0]
+    for x in q { r.lists[CARD].push(x) }
+}
+
+/// The weapon at the side of the player's own piece, seen from behind.
+fn R.carry(mut r: R, m: Man) {
+    let k = m.kind.to_u64()
+    let w = if m.st == WINDUP { sat(m.t / maxf(m.wind, 0.01)) } else { 0.0 }
+    let u = if m.st == STRIKE { sat(m.t / LAST[k]) } else { 0.0 }
+    let on = if m.st == STRIKE { std.f32.sin(u * std.f32.PI) } else { 0.0 }
+    let (sy, cy) = std.f32.sin_cos(m.yaw)
+    let (f, x) = (v3(sy, 0.0, -cy), v3(cy, 0.0, sy))
+    let yaw = if m.kind == KING && m.st == STRIKE { m.yaw + u * std.f32.TAU } else { m.yaw }
+    let h = heading(yaw)
+    // Drawn back and up, then thrown forward.
+    let b = h.turned(h.z, -0.42 * (1.0 - on)).turned(h.x, 0.92 + 0.55 * w - 0.95 * on)
+    // Its flat side to the camera.
+    b = b.turned(b.z, 1.25)
+    let long: f32 = if m.kind == PAWN { 1.0 } else { 1.05 }
+    let side = if m.kind == KING && m.st == STRIKE { v3(std.f32.cos(yaw), 0.0, std.f32.sin(yaw)) } else { x }
+    let p = m.p.madd(side, 0.72).madd(f, 0.25 - 0.35 * w + 0.75 * on).add(v3(0.0, minf(1.7, height(m.kind) * 0.52), 0.0))
+    let id = arm_of(m.kind)
+    let mat = metal_of(m.kind)
+    if id == MAUL { put(mut r.maul, b, p, one(long), mat, 0.0, 0.1, 0.0) } else { put(mut r.lists[id], b, p, one(long), mat, 0.0, 0.1, 0.0) }
+}
+
+/// What each rank fights with.
+fn arm_of(kind: u32) -> u64 { match kind { 0 => DAGGER, 1 => SABRE, 2 => SABRE, 3 => MAUL, _ => SWORD } }
+fn metal_of(kind: u32) -> f32 { if kind == QUEEN { 3.0 } else { 4.0 } }
+
 fn Man.time_wobble(m: Man) -> f32 { m.t * 90.0 }
 
 fn R.solids(r: R, floor: bool) needs { Js } {
@@ -520,6 +641,7 @@ fn R.solids(r: R, floor: bool) needs { Js } {
         if r.still[i].len() > 0 { Js.draw(model, r.still[i]) }
         if r.lists[i].len() > 0 { Js.draw(model, r.lists[i]) }
     }
+    if r.maul.len() > 0 { Js.draw(MAUL.to_u32() + 1, r.maul) }
 }
 
 /// What the floor shows: blows about to land, and where the player's own would go.
@@ -530,7 +652,7 @@ fn R.marks(r: R) needs { Js } {
     for i in 0..MEN {
         let m = r.game.men[i]
         if !m.live || n >= 16 { continue }
-        let mine = i == 0 && r.game.mode == 1 && !r.game.auto
+        let mine = r.game.self_of(i)
         let k = m.kind.to_u64()
         if m.st != WINDUP && !(m.st == STRIKE && m.kind == KNIGHT) && !mine { continue }
         if m.st == STRIKE && m.kind != KNIGHT { continue }
@@ -603,11 +725,14 @@ fn R.back(r: R, look: Axes, fov: f32, aspect: f32, flip: f32) needs { Js } {
 
 /// The camera: inside the player, over a corpse, or drifting round the board.
 fn R.camera(mut r: R, dt: f32) -> (V3, Axes) {
-    let m = r.game.men[0]
+    let me = r.game.me()
+    let m = r.game.men[me]
     let k = m.kind.to_u64()
     let t = r.game.time
+    let show = r.game.showing()
+    let high = if r.game.filming { EYE[k] } else { r.game.eye_h }
     let (eye, yaw, pitch, roll) = (v3(0.0, 0.0, 0.0), m.yaw, m.pitch, 0.0f32)
-    let base: f32 = 1.16
+    let base: f32 = 1.10
     if r.game.mode == 0 {
         let a = 0.55 + t * 0.055
         eye = v3(std.f32.sin(a) * 21.0, 5.2 + std.f32.sin(t * 0.2) * 1.2, std.f32.cos(a) * 21.0)
@@ -623,21 +748,33 @@ fn R.camera(mut r: R, dt: f32) -> (V3, Axes) {
             pitch = 0.05
             base = 0.95
         } else {
+            if r.game.filming { yaw = r.game.cam_yaw
+                pitch = r.game.cam_pitch }
             let f = v3(std.f32.sin(yaw), 0.0, -std.f32.cos(yaw))
             let fast = if m.st == STRIKE { 0.0 } else { sat(hyp(m.v.x, m.v.z) / 6.0) * (if m.p.y > 0.02 { 0.0 } else { 1.0 }) }
             r.game.bob = ease(r.game.bob, fast, 8.0, dt)
             let step = m.walk * 1.45
-            eye = m.p.add(v3(0.0, r.game.eye_h + std.f32.abs(std.f32.sin(step)) * 0.085 * r.game.bob - 0.03, 0.0))
+            eye = m.p.add(v3(0.0, high + std.f32.abs(std.f32.sin(step)) * 0.085 * r.game.bob - 0.03, 0.0))
             eye = eye.madd(v3(-f.z, 0.0, f.x), std.f32.sin(step) * 0.035 * r.game.bob)
-            // Sit far enough back to see one's own ears or crown.
-            if m.live { eye = eye.madd(f, if m.kind == KNIGHT { -0.44 } else { if m.kind == QUEEN { -0.06 } else { if m.kind == ROOK { -0.18 } else { 0.0 } } }) }
+            if r.game.filming { let who = if r.game.cast.len() > 0 && r.game.men[0].live { r.game.men[0].p } else { r.game.fell_at }
+                eye = eye.madd(f, -maxf(0.0, NEAREST - who.flat_to(m.p))) }
             let side = m.v.x * -f.z + m.v.z * f.x
-            r.game.roll = ease(r.game.roll, if m.live { side * 0.0045 } else { 0.9 }, 8.0, dt)
+            r.game.roll = ease(r.game.roll, if m.live { side * 0.0045 } else { if r.game.calm { 0.12 } else { 0.55 } }, 8.0, dt)
             roll = r.game.roll
             if !m.live {
                 let q = r.game.men[r.game.killer].p.sub(m.p)
-                yaw = m.yaw + turn(m.yaw, std.f32.atan2(q.x, -q.z)) * sat((2.4 - m.back) * 2.0)
+                yaw = m.yaw + turn(m.yaw, std.f32.atan2(q.x, -q.z)) * sat((if r.game.dead { r.game.dead_t } else { 2.4 - m.back }) * 2.0)
                 pitch = 0.16
+                if r.game.dead && !r.game.filming {
+                    // Knocked back a step, looking up at whoever did it.
+                    let w = r.game.men[r.game.killer]
+                    let k = smooth(0.0, 0.55, r.game.dead_t)
+                    let d = q.length()
+                    let back = if d > 0.2 { v3(-q.x / d, 0.0, -q.z / d) } else { f.scale(-1.0) }
+                    let low = v3(eye.x, 0.85, eye.z)
+                    eye = v3(eye.x, mixf(eye.y, 0.85, k), eye.z).madd(back, k * minf(maxf(0.0, 3.4 - d), r.game.free_run(low, low.madd(back, 3.4))))
+                    pitch = mixf(m.pitch, std.f32.atan2(height(w.kind) * 0.62 - eye.y, maxf(1.0, hyp(w.p.x - eye.x, w.p.z - eye.z))), k)
+                }
             }
             if m.live && m.st == ROLL {
                 // A tumble the way you go: down, over and up again, and out of it facing where you faced.
@@ -655,6 +792,41 @@ fn R.camera(mut r: R, dt: f32) -> (V3, Axes) {
                 pitch += std.f32.cos(m.t * 5.0) * 0.07 * w
             }
             if m.st == STRIKE && m.kind == KNIGHT { pitch -= 0.35 * smooth(0.35, 1.0, m.t / LAST[1]) }
+            if !r.game.filming && show != 3 && r.game.view > 0.01 {
+                let (e, y, q) = r.game.shoulder(m.p, m.yaw, m.pitch, m.kind, dt)
+                let v = r.game.view * r.game.view * (3.0 - 2.0 * r.game.view)
+                eye = eye.mix(e, v)
+                yaw += turn(yaw, y) * v
+                pitch = mixf(pitch, q, v)
+                roll *= 1.0 - v
+            }
+            if show == 3 {
+                // From just outside, over the shoulder of the piece as it closes up; then in behind its eyes, facing the way they will face.
+                let u = r.game.home()
+                let o = m.spot
+                let face = std.f32.atan2(-o.x, o.z)
+                yaw = face
+                pitch = LEVEL
+                eye = o.add(v3(0.0, EYE[0] - 0.03, 0.0))
+                if r.game.view > 0.5 { let (e, y, q) = r.game.shoulder(o, face, LEVEL, PAWN, dt)
+                    eye = e
+                    yaw = y
+                    pitch = q }
+                if !r.game.calm {
+                    let a = face + 0.75 - 0.45 * u
+                    let mid = o.add(v3(0.0, 1.05, 0.0))
+                    let at = mid.add(v3(-std.f32.sin(a) * 3.5, 0.75, std.f32.cos(a) * 3.5))
+                    let from = mid.madd(at.sub(mid).unit(), maxf(1.2, minf(3.6, r.game.free_run(mid, at))))
+                    let q = mid.sub(from)
+                    let v = smooth(WHOLE, 1.0, u)
+                    let (y0, p0) = (std.f32.atan2(q.x, -q.z), std.f32.atan2(q.y, hyp(q.x, q.z)))
+                    eye = from.mix(eye, v)
+                    yaw = y0 + turn(y0, yaw) * v
+                    pitch = mixf(p0, pitch, v)
+                }
+                roll = 0.0
+                r.game.roll = 0.0
+            }
         }
     }
     let s = r.game.shake * r.game.shake * (if r.game.calm { 0.012 } else { 0.055 })
@@ -676,15 +848,15 @@ fn R.camera(mut r: R, dt: f32) -> (V3, Axes) {
     (eye, Axes { x: x2, y: y2, z: f.scale(-1.0) })
 }
 
-/// The blade in hand, for the ranks that carry one.
-fn R.weapon(r: R, eye: V3, look: Axes, aspect: f32) -> Vec<f32> {
-    let m = r.game.men[0]
+/// What the player holds, and the hand that holds it.
+fn R.weapon(r: R, eye: V3, look: Axes, aspect: f32) needs { Js } {
+    let m = r.game.men[r.game.me()]
     let l: Vec<f32> = []
     let u: f32 = if m.st == STRIKE { sat(m.t / LAST[m.kind.to_u64()]) } else { 0.0 }
     let w: f32 = if m.st == WINDUP { sat(m.t / maxf(m.wind, 0.01)) } else { 0.0 }
     let rest: f32 = if m.st == REST { 1.0 - sat(m.t / 0.14) } else { 0.0 }
     let sway = std.f32.sin(m.walk * 1.45) * r.game.bob
-    let (x, y, z) = (0.30 * minf(aspect, 1.3), -0.27f32, 0.55f32)
+    let (x, y, z) = (0.29 * minf(aspect, 1.3), -0.225f32, 0.62f32)
     let (rx, ry, rz) = (0.22f32, 0.22f32, 0.0f32)
     if m.kind == PAWN {
         let push = std.f32.sin(u * std.f32.PI) + rest * 0.2
@@ -693,6 +865,46 @@ fn R.weapon(r: R, eye: V3, look: Axes, aspect: f32) -> Vec<f32> {
         y += push * 0.12
         ry -= push * 0.24
         rx -= push * 0.16
+    }
+    if m.kind == KNIGHT {
+        // Held high, and brought down with the landing.
+        rx = 0.62 + 0.55 * w
+        ry = 0.42
+        rz = -0.35
+        y += 0.05 * w
+        if m.st == STRIKE { let q = smooth(0.45, 1.0, u)
+            rx = 1.25 - 1.75 * q
+            ry = 0.30
+            y += 0.14 * (1.0 - q) - 0.06 * q
+            z += 0.18 * q }
+    }
+    if m.kind == ROOK {
+        // The tower goes first in a charge.
+        rx = 0.60 + 0.30 * w
+        ry = 0.26
+        rz = -0.18
+        z -= 0.14 * w
+        if m.st == STRIKE { let q = smooth(0.0, 0.22, u)
+            rx = 1.02 - 0.98 * q
+            ry = 0.34 - 0.20 * q
+            x -= 0.16 * q
+            y += 0.05 * q
+            z += 0.24 * q }
+    }
+    if m.kind == QUEEN {
+        rx = 0.66
+        ry = 0.40
+        rz = -0.30
+        if m.st == WINDUP { ry = 0.40 - 1.3 * w
+            rz = -0.30 - 0.7 * w }
+        if m.st == STRIKE || m.st == REST {
+            let q = if m.st == STRIKE { u } else { 1.0 }
+            ry = -0.95 + 2.7 * q
+            rx = 0.18
+            rz = -1.4
+            x -= 0.62 * q
+            z += 0.12
+        }
     }
     if m.kind == BISHOP {
         ry = 0.55
@@ -739,9 +951,14 @@ fn R.weapon(r: R, eye: V3, look: Axes, aspect: f32) -> Vec<f32> {
     if m.st == ROLL { y -= 0.5 * std.f32.sin(sat(m.t / ROLL_T) * std.f32.PI) }
     let a = look.turned(look.x, rx).turned(look.y, ry)
     a = a.turned(a.z, rz)
-    let p = eye.madd(look.x, x + sway * 0.012).madd(look.y, y + std.f32.abs(sway) * 0.016 + r.game.men[0].v.y * -0.004).madd(look.z, -z)
-    put(mut l, a, p, one(if m.kind == PAWN { 0.72 } else { if m.st == GUARD || m.st == OPEN { 0.56 } else { 0.8 } }), 4.0, 0.0, 0.1, 0.0)
-    l
+    let p = eye.madd(look.x, x + sway * 0.012).madd(look.y, y + std.f32.abs(sway) * 0.016 + m.v.y * -0.004).madd(look.z, -z)
+    let size: f32 = if m.kind == PAWN { 0.72 } else { if m.st == GUARD || m.st == OPEN { 0.56 } else { if m.kind == ROOK { 0.60 } else { if m.kind == KING { 0.76 } else { 0.68 } } } }
+    Js.draw(arm_of(m.kind).to_u32() + 1, { put(mut l, a, p, one(size), metal_of(m.kind), 0.0, 0.1, 0.0)
+        l })
+    // The hand that holds it, in the player's own stone.
+    let h: Vec<f32> = []
+    put(mut h, a, p, one(size), stone(r.game.me()), 0.0, 0.3, 0.0)
+    Js.draw(HAND.to_u32() + 1, h)
 }
 
 /// The program for dust, sparks and light, ready to draw.
@@ -761,6 +978,9 @@ pub fn R.paint(mut r: R, dt: f32, w: u32, h: u32) needs { Js } {
     r.resize(w, h)
     let (fw, fh) = (w.to_f32(), h.to_f32())
     let aspect = fw / fh
+    // The kill cam shows the memory in place of the match, for the length of this picture.
+    let cam = r.game.showing() == 2 && r.game.cast.len() > 0
+    if cam { r.game.swap() }
     let (eye, look) = r.camera(dt)
     let f = look.z.scale(-1.0)
     r.gather(look)
@@ -777,6 +997,7 @@ pub fn R.paint(mut r: R, dt: f32, w: u32, h: u32) needs { Js } {
     Js.use_program(r.p_depth)
     um("uVP", sm)
     r.solids(false)
+    if r.own.len() > 0 { Js.draw(r.game.men[r.game.me()].kind + 1, r.own) }
     // The world upside down, for the polished floor.
     let flip = M4 { m: [1.0, 0.0, 0.0, 0.0, 0.0, -1.0, 0.0, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 0.0, 1.0] }
     Js.bind(r.t_refl)
@@ -810,18 +1031,12 @@ pub fn R.paint(mut r: R, dt: f32, w: u32, h: u32) needs { Js } {
     Js.uniform("uDisc[0]", discs, 4)
     Js.uniform_int("uDiscN", n.to_i32())
     r.solids(true)
-    let me = r.game.men[0]
-    if g_mode == 1 && !r.game.auto && me.live && me.st != ROLL && me.kind == QUEEN && r.game.eye_h > EYE[4] - 0.1 {
-        let l: Vec<f32> = []
-        put(mut l, heading(me.yaw), me.p, one(1.0), 0.0, 0.0, 0.0, 1.0)
-        Js.draw(TIARA.to_u32() + 1, l)
-    }
-    if g_mode == 1 && !r.game.auto && me.live && (me.kind == PAWN || me.kind == BISHOP || me.kind == KING || me.st == GUARD || me.st == OPEN) {
-        let l = r.weapon(eye, look, aspect)
+    let me = r.game.men[r.game.me()]
+    if g_mode == 1 && !r.game.auto && me.live && r.game.mine(r.game.me()) {
         Js.state(1, 1, 0, 1)
         um("uVP", perspective(1.0, aspect, 0.03, 20.0).mul(view_of(eye, look.x, look.y, f)))
         u1("uNear", 1.0)
-        Js.draw((if me.kind == PAWN { DAGGER } else { if me.kind == BISHOP || me.kind == KNIGHT { SABRE } else { SWORD } }).to_u32() + 1, l)
+        r.weapon(eye, look, aspect)
     }
     r.dust_setup(vp, eye, look)
     // Kings' pillars, faint through walls and full where nothing is in the way.
@@ -832,11 +1047,13 @@ pub fn R.paint(mut r: R, dt: f32, w: u32, h: u32) needs { Js } {
             Js.draw(CARD.to_u32() + 1, r.beams)
         }
     }
-    r.emblem(aspect)
+    // The medal has the moment of the fall, never the replay.
+    let medal = r.game.showing() < 2
+    if medal { r.emblem(aspect) }
     r.dust_setup(vp, eye, look)
     Js.state(1, 0, 1, 0)
     if r.lists[CARD].len() > 0 { Js.draw(CARD.to_u32() + 1, r.lists[CARD]) }
-    r.emblem_light(aspect)
+    if medal { r.emblem_light(aspect) }
     Js.resolve(r.t_scene, r.t_flat)
     Js.mips(r.t_flat)
     // Glow.
@@ -883,33 +1100,107 @@ pub fn R.paint(mut r: R, dt: f32, w: u32, h: u32) needs { Js } {
     Js.uniform_int("uGlow", 1)
     Js.uniform_int("uRays", 2)
     let dash: f32 = if g_mode != 1 || r.game.calm { 0.0 } else { if me.st == STRIKE && me.kind != PAWN { 0.32 } else { if me.st == ROLL { 0.26 } else { 0.0 } } }
-    u4("uFx", sat(r.game.kick * 0.45 + dash), r.game.red, if g_mode == 1 && !me.live { 0.65 } else { 0.0 }, if g_mode == 1 && me.kind == KING && me.live { 0.22 + 0.08 * std.f32.sin(r.game.time * 3.0) } else { 0.0 })
-    u4("uFx2", r.game.flash * 0.6, 1.0, 0.0, 0.0)
+    u4("uFx", sat(r.game.kick * 0.45 + dash), r.game.red, r.game.grey(), if g_mode == 1 && me.kind == KING && me.live { 0.22 + 0.08 * std.f32.sin(r.game.time * 3.0) } else { 0.0 })
+    u4("uFx2", r.game.flash * 0.6, r.game.shutter(), 0.0, 0.0)
     u1("uTime", r.game.time)
     u1("uAspect", aspect)
     Js.full()
+    if cam { r.game.swap() }
     r.words(vp, eye, look, aspect)
     r.sounds(look)
 }
 
+/// One sound at a place: softer, duller and further to one side the more it is away. The page takes the top off with `l`.
+fn R.heard(mut r: R, id: u32, p: V3, gain: f32, rate: f32, near: f32, look: Axes) needs { Js } {
+    let d = p.sub(r.game.eye)
+    let l = d.length()
+    let g = gain / (1.0 + l * l * near) * (if r.game.mode == 0 { 0.25 } else { 1.0 })
+    if g > 0.03 { Js.play(id, g, rate * (0.96 + 0.08 * next_rand(mut r.ear)), clamp(d.dot(look.x) / maxf(l, 1.0), -0.85, 0.85), l) }
+}
+
 fn R.sounds(mut r: R, look: Axes) needs { Js } {
-    for n in r.game.noises {
-        let d = n.p.sub(r.game.eye)
-        let l = d.length()
-        let gain = n.gain / (1.0 + l * l * 0.012) * (if r.game.mode == 0 { 0.25 } else { 1.0 })
-        if gain > 0.03 { Js.play(n.id, gain, n.rate * (0.94 + 0.12 * next_rand(mut r.game.rnd)), clamp(d.dot(look.x) / maxf(l, 1.0), -0.8, 0.8)) }
+    let show = r.game.showing()
+    if show == 2 {
+        // The kill cam has the sounds of its own moment; the match goes on in silence.
+        let (from, to) = (r.game.told, r.game.recall())
+        r.game.noises.clear()
+        if from > 0.0 { for h in r.game.heard {
+            if h.t > from && h.t <= to { let n = h.n
+                if h.t > r.game.blow_at { n.rate *= 0.72 }
+                r.game.noises.push(n) }
+        } }
+        r.game.told = to
     }
-    r.game.noises.clear()
-    Js.play(S_WIND, 0.35, 1.0, 0.0)
-    let heat: f32 = if r.game.mode == 1 { 0.30 + 0.05 * r.game.men[0].kind.to_f32() } else { 0.12 }
-    Js.play(S_DRUM, heat, if r.game.men[0].kind == KING && r.game.mode == 1 { 1.12 } else { 1.0 }, 0.0)
-    // Footfalls
-    let m = r.game.men[0]
-    if m.live && r.game.mode == 1 && m.p.y < 0.02 && m.st != STRIKE {
+    // The colour goes with the cut to the killer's eyes, each number of the countdown ticks, and the pieces are heard flying together.
+    if show == 2 && r.shown < 2 { Js.play(S_DRAIN, 0.85, 1.0, 0.0, 0.0) }
+    if show >= 2 {
+        let left = r.game.dead_long - r.game.dead_t
+        let n = clamp(std.f32.floor(left + 0.999), 1.0, 3.0)
+        if n != r.count { Js.play(S_TICK, 0.9, 1.0, 0.0, 0.0) }
+        r.count = n
+        if show == 3 && !r.joined && left - r.game.glide * 0.26 < 0.97 { r.joined = true
+            Js.play(S_REJOIN, 0.9, 1.0, 0.0, 0.0) }
+    } else { r.count = 0.0
+        r.joined = false }
+    r.shown = show
+    let list = std.mem.take(mut r.game.noises)
+    for n in list {
+        let id = if n.id == S_BREAK && next_rand(mut r.ear) < 0.5 { S_BREAK2 } else { n.id }
+        r.heard(id, n.p, n.gain, n.rate, 0.012, look)
+    }
+    // Footfalls: yours, and those of anyone close enough to matter. Light men tap, towers thud.
+    for i in 0..MEN {
+        let m = r.game.men[i]
+        if !m.live || r.game.mode != 1 || m.p.y > 0.02 || m.st == STRIKE || m.st == ROLL || show == 2 { continue }
         let k = std.f32.floor(m.walk * 1.45 / std.f32.PI)
-        if k != r.game.step_t { r.game.step_t = k
-            Js.play(S_STEP, 0.30, 1.15 - 0.09 * m.kind.to_f32(), 0.0) }
+        if k == r.feet[i] { continue }
+        r.feet[i] = k
+        let take = (next_rand(mut r.ear) * 2.99).to_u32()
+        let id = if m.kind == ROOK || m.kind == KING { S_TREAD } else { if take == 0 { S_STEP } else { S_STEP2 + take - 1 } }
+        let rate = match m.kind { 0 => 1.12f32, 1 => 0.86f32, 2 => 0.96f32, 3 => 0.94f32, 4 => 1.10f32, _ => 0.84f32 }
+        r.heard(id, if i == 0 { r.game.eye } else { m.p }, if i == 0 { 0.26 } else { 1.9 }, rate, 0.055, look)
     }
+    r.score()
+    // Now and then the ruins give a little.
+    r.settle -= 1.0 / 60.0
+    if r.settle < 0.0 {
+        r.settle = 11.0 + 16.0 * next_rand(mut r.ear)
+        Js.play(S_SETTLE, 0.20 + 0.16 * next_rand(mut r.ear), 0.75 + 0.5 * next_rand(mut r.ear), next_rand(mut r.ear) * 1.7 - 0.85, 9.0)
+    }
+}
+
+/// Who may hear what of the music. A pawn has a reed over the water; each rank adds players; a living king adds the hunt.
+fn R.score(mut r: R) needs { Js } {
+    let me = r.game.men[0]
+    let on = r.game.mode == 1
+    let foe = false
+    for i in 1..MEN { if r.game.men[i].live && r.game.men[i].kind == KING { foe = true } }
+    let crowned = me.live && me.kind == KING
+    let k = if on && me.live { me.kind.to_u64() } else { 0 }
+    let v: [f32; 8] = [0.62, 0.55, 0.0, 0.0, 0.0, 0.0, 0.0, 0.42]
+    if on {
+        let SOLO: [f32; 6] = [0.50, 0.20, 0.0, 0.0, 0.0, 0.0]
+        let PULSE: [f32; 6] = [0.24, 0.50, 0.56, 0.58, 0.58, 0.55]
+        let WAR: [f32; 6] = [0.0, 0.16, 0.36, 0.52, 0.60, 0.72]
+        let HORNS: [f32; 6] = [0.0, 0.0, 0.20, 0.44, 0.52, 0.50]
+        let CHOIR: [f32; 6] = [0.0, 0.0, 0.0, 0.10, 0.40, 0.66]
+        v = [0.50, SOLO[k], PULSE[k], WAR[k], HORNS[k], CHOIR[k], 0.0, 0.34]
+        if foe {
+            v[1] = 0.0
+            v[2] = maxf(v[2], 0.42)
+            v[3] = maxf(v[3], 0.36)
+            v[6] = 0.66
+        }
+        if crowned { v[6] = 0.46 }
+        // Fallen: only the low note and the water are left.
+        if !me.live { v = [0.60, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.40] }
+    }
+    if r.game.mode == 2 { v = if r.game.winner == 0 { [0.55, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.40] } else { [0.62, 0.40, 0.0, 0.0, 0.0, 0.0, 0.0, 0.42] } }
+    // The second number is how many seconds the change takes.
+    let pace: f32 = if on && !me.live || r.game.mode == 2 { 0.18 } else { 0.9 }
+    for i in 0..8u64 { Js.play(MUSIC + i.to_u32(), v[i], pace, 0.0, 0.0) }
+    // How far the world has gone under: when you fall, and while time is slow.
+    Js.play(FOCUS, if on && !me.live { 0.75 } else { if r.game.mode == 2 { 0.0 } else { sat(1.0 - r.game.slow) } }, 0.1, 0.0, 0.0)
 }
 
 /// Order of merit: rank first, then kills toward the next one.
@@ -993,4 +1284,6 @@ fn R.words(mut r: R, vp: M4, eye: V3, look: Axes, aspect: f32) needs { Js } {
         }
     }
     Js.text(7, k)
+    let g = r.game
+    Js.text(10, "${g.showing()}\t${((g.dead_long - g.dead_t) * 1000.0).to_i32()}\t${g.killer}\t${NAMES[g.killer]}\t${g.kill_as}\t${g.tip}")
 }

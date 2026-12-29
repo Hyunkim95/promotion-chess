@@ -1,0 +1,470 @@
+/// The music and the place: loops that run together from the first tap and are only turned up and down.
+/// Eight bars of D minor at 90 beats a minute, 21.33 seconds: Dm, B flat, F, C, Dm, Gm, B flat, A.
+namespace body
+
+pub const SLOW: f32 = 24000.0
+/// Samples in a beat, and in the whole loop.
+const BEAT: u64 = 16000
+const ROUND: u64 = 512000
+
+pub const M_DRONE: u32 = 0
+pub const M_SOLO: u32 = 1
+pub const M_PULSE: u32 = 2
+pub const M_WAR: u32 = 3
+pub const M_HORNS: u32 = 4
+pub const M_CHOIR: u32 = 5
+pub const M_HUNT: u32 = 6
+pub const M_PLACE: u32 = 7
+pub const STEMS: u32 = 8
+/// Numbers for the page: the first layer, the echo, and how far the world has gone under.
+pub const MUSIC: u32 = 40
+pub const ECHO: u32 = 48
+pub const FOCUS: u32 = 49
+
+/// Chords: the root for the low strings, then four voices for the choir.
+const ROOT: [f32; 8] = [38.0, 34.0, 41.0, 36.0, 38.0, 43.0, 34.0, 33.0]
+const BASS: [f32; 8] = [50.0, 46.0, 53.0, 48.0, 50.0, 55.0, 46.0, 45.0]
+const TENOR: [f32; 8] = [57.0, 58.0, 57.0, 55.0, 57.0, 58.0, 58.0, 57.0]
+const ALTO: [f32; 8] = [62.0, 62.0, 60.0, 60.0, 65.0, 62.0, 62.0, 61.0]
+const SOPRANO: [f32; 8] = [65.0, 65.0, 69.0, 67.0, 69.0, 70.0, 70.0, 69.0]
+
+/// The tune: beat, length, note. It rises for four bars and then goes higher.
+const TUNE: [[f32; 3]; 17] = [
+    [0.0, 3.0, 62.0], [3.0, 1.0, 64.0], [4.0, 3.0, 65.0], [7.0, 1.0, 62.0], [8.0, 2.0, 72.0], [10.0, 2.0, 69.0], [12.0, 3.0, 67.0], [15.0, 1.0, 64.0],
+    [16.0, 2.0, 69.0], [18.0, 2.0, 74.0], [20.0, 3.0, 70.0], [23.0, 1.0, 67.0], [24.0, 1.5, 65.0], [25.5, 0.5, 67.0], [26.0, 2.0, 70.0], [28.0, 2.5, 69.0], [30.5, 1.5, 61.0]]
+
+fn hz(midi: f32) -> f32 { 440.0 * std.f32.exp((midi - 69.0) / 12.0 * 0.6931472) }
+
+/// The step a saw takes back at its edge, spread over two samples so that it does not whistle.
+@inline
+fn edge(p: f32, d: f32) -> f32 {
+    if p < d { let t = p / d
+        return t + t - t * t - 1.0 }
+    if p > 1.0 - d { let t = (p - 1.0) / d
+        return t * t + t + t + 1.0 }
+    0.0
+}
+
+/// One bowed or blown voice, written round the loop's end.
+struct Voice { at: f32, beats: f32, note: f32, amp: f32, rise: f32, fall: f32, dark: f32, bright: f32, sway: f32, off: f32, sink: f32 = 0.0 }
+
+fn sing(mut o: Vec<f32>, v: Voice, start: u32) {
+    let seed = start
+    let n = o.len()
+    let i = (v.at * BEAT.to_f32()).to_u64()
+    let len = v.beats * BEAT.to_f32() / SLOW
+    let m = ((len + v.fall) * SLOW).to_u64()
+    let base = hz(v.note) * (1.0 + v.off) / SLOW
+    let ph = next_rand(mut seed)
+    let turn0 = next_rand(mut seed)
+    let rate = 4.7 + 0.9 * next_rand(mut seed)
+    let (d, e, k, a, b) = (base, 0.0f32, 0.0f32, 0.0f32, 0.0f32)
+    for j in 0..m {
+        if j % 32 == 0 {
+            let t = j.to_f32() / SLOW
+            e = smooth(0.0, v.rise, t) * smooth(len + v.fall, len * 0.92, t) * std.f32.exp(-t * v.sink)
+            d = base * (1.0 + v.sway * smooth(0.15, 0.8, t) * tone(t * rate + turn0))
+            k = 1.0 - std.f32.exp(-std.f32.TAU * (v.dark + v.bright * e * e) / SLOW)
+        }
+        ph += d
+        if ph >= 1.0 { ph -= 1.0 }
+        let x = ph * 2.0 - 1.0 - edge(ph, d)
+        a += (x - a) * k
+        b += (a - b) * k
+        o[(i + j) % n] += b * e * v.amp
+    }
+}
+
+/// The shape of an open mouth, laid over a crowd of saws. The filters go round twice, so that the loop has no seam.
+fn mouth(mut o: Vec<f32>, size: f32) {
+    let n = o.len()
+    let (a, b, c, d) = (Svf {}, Svf {}, Svf {}, Svf {})
+    let (ga, gb, gc, gd) = (warp(690.0 * size, SLOW), warp(1130.0 * size, SLOW), warp(2750.0 * size, SLOW), warp(230.0, SLOW))
+    let was = o.slice(n - 6000, n)
+    for i in 0..6000u64 { let x = was[i]
+        let _ = a.band(x, ga, 0.22) + b.band(x, gb, 0.17) + c.band(x, gc, 0.12) + d.band(x, gd, 0.9) }
+    for i in 0..n { let x = o[i]
+        o[i] = a.band(x, ga, 0.22) * 1.0 + b.band(x, gb, 0.17) * 0.75 + c.band(x, gc, 0.12) * 0.38 + d.band(x, gd, 0.9) * 0.42 }
+}
+
+const LINES: [u64; 8] = [1117, 1327, 1523, 1777, 1993, 2251, 2477, 2741]
+
+/// A great open hall: eight echoes that feed each other. Goes round the loop's end.
+fn hall(mut l: Vec<f32>, mut r: Vec<f32>, wet: f32, secs: f32, dark: f32) {
+    let n = l.len()
+    let line = Vec.filled<f32>(8 * 4096, 0.0)
+    let lp: [f32; 8] = [0.0; 8]
+    let g: [f32; 8] = [0.0; 8]
+    for q in 0..8u64 { g[q] = std.f32.exp(-6.9 * LINES[q].to_f32() / SLOW / secs) }
+    let k = 1.0 - std.f32.exp(-std.f32.TAU * dark / SLOW)
+    // First only the end of the loop, to fill the hall; then all of it.
+    let warm = (secs * SLOW).to_u64()
+    let (hl, hr) = (0.0f32, 0.0f32)
+    for t in 0..warm + n {
+        let i = (t + n - warm) % n
+        let (x, y) = (l[i], r[i])
+        let v: [f32; 8] = [0.0; 8]
+        let sum: f32 = 0.0
+        for q in 0..8u64 {
+            let z = line[q * 4096 + ((t + 4096 - LINES[q]) & 4095)] * g[q]
+            lp[q] += (z - lp[q]) * k
+            v[q] = lp[q]
+            sum += lp[q]
+        }
+        sum *= 0.25
+        // The lowest notes stay dry, or the hall turns to mud.
+        hl += (x - hl) * 0.03
+        hr += (y - hr) * 0.03
+        for q in 0..8u64 { line[q * 4096 + (t & 4095)] = (if q % 2 == 0 { x - hl } else { y - hr }) * 0.5 + v[q] - sum }
+        if t >= warm {
+            l[i] = x + (v[0] - v[2] + v[4] - v[6]) * wet
+            r[i] = y + (v[1] - v[3] + v[5] - v[7]) * wet
+        }
+    }
+}
+
+/// A drum's skin and the stick on it, once; the loop then uses it many times.
+fn skin_hit(f: f32, bend: f32, fall: f32, stick: f32, start: u32) -> Vec<f32> {
+    let seed = start
+    let n: u64 = 30000
+    let o = Vec.filled<f32>(n, 0.0)
+    let (ph, a, b) = (0.0f32, 0.0f32, 0.0f32)
+    let M: [f32; 5] = [1.0, 1.593, 2.136, 2.653, 3.156]
+    let p: [f32; 5] = [0.0; 5]
+    for i in 0..n {
+        let t = i.to_f32() / SLOW
+        let up = 1.0 + bend * std.f32.exp(-t * 30.0)
+        let x: f32 = 0.0
+        for q in 0..5u64 {
+            p[q] += f * M[q] * up / SLOW
+            p[q] -= std.f32.floor(p[q])
+            x += tone(p[q]) * std.f32.exp(-t * fall * (1.0 + 1.1 * q.to_f32())) / (1.0 + 0.9 * q.to_f32())
+        }
+        let w = next_rand(mut seed) * 2.0 - 1.0
+        a += (w - a) * 0.42
+        b += (a - b) * 0.10
+        o[i] = std.f32.tanh(x * 1.7) * 0.62 + (a - b) * std.f32.exp(-t * 48.0) * stick + b * std.f32.exp(-t * 13.0) * stick * 0.8
+    }
+    o
+}
+
+fn lay(mut l: Vec<f32>, mut r: Vec<f32>, hit: Vec<f32>, beat: f32, amp: f32, pan: f32, rate: f32) {
+    let n = l.len()
+    let i = (beat * BEAT.to_f32()).to_u64()
+    let (s, c) = std.f32.sin_cos((pan + 1.0) * std.f32.PI * 0.25)
+    let m = ((hit.len() - 2).to_f32() / rate).to_u64()
+    for j in 0..m {
+        let q = j.to_f32() * rate
+        let z = q.to_u64()
+        let x = mixf(hit[z], hit[z + 1], q - z.to_f32()) * amp
+        l[(i + j) % n] += x * c
+        r[(i + j) % n] += x * s
+    }
+}
+
+/// Evens the level: a slow hand on the peaks, and a round top.
+fn seal(mut l: Vec<f32>, mut r: Vec<f32>, drive: f32, peak: f32) {
+    let top: f32 = 0.0001
+    let sq: f32 = 0.0
+    let n = l.len()
+    for i in 0..n { sq += l[i] * l[i] + r[i] * r[i] }
+    let rms = std.f32.sqrt(sq / (2 * n).to_f32()) + 0.00001
+    let g = drive / (rms * 4.0)
+    for i in 0..n {
+        l[i] = std.f32.tanh(l[i] * g)
+        r[i] = std.f32.tanh(r[i] * g)
+        top = maxf(top, maxf(std.f32.abs(l[i]), std.f32.abs(r[i])))
+    }
+    let z = peak / top
+    for i in 0..n {
+        l[i] *= z
+        r[i] *= z
+    }
+}
+
+pub struct Pair { l: Vec<f32>, r: Vec<f32> }
+
+pub fn stem(kind: u32) -> Pair {
+    if kind == M_PLACE { return place() }
+    let l = Vec.filled<f32>(ROUND, 0.0)
+    let r = Vec.filled<f32>(ROUND, 0.0)
+    let seed: u32 = 90007 + kind * 7717
+    if kind == M_DRONE {
+        // A low D that never stops, breathing, and men humming far away.
+        for v in 0..6u32 {
+            let q = v.to_f32()
+            let off = (q - 2.5) * 0.0016
+            for h in 0..4u32 {
+                let at = h.to_f32() * 8.0
+                let note: f32 = if v < 2 { 26.0 } else { if v < 4 { 38.0 } else { 45.0 } }
+                let u = Voice { at, beats: 8.0, note, amp: if v < 2 { 0.42 } else { 0.30 }, rise: 2.4, fall: 2.6, dark: 80.0, bright: if v < 2 { 90.0 } else { 240.0 }, sway: 0.001, off }
+                if v % 2 == 0 { sing(mut l, u, seed + v * 31 + h) } else { sing(mut r, u, seed + v * 31 + h) }
+            }
+        }
+        let (a, b) = (Vec.filled<f32>(ROUND, 0.0), Vec.filled<f32>(ROUND, 0.0))
+        for c in 0..8u64 {
+            for v in 0..6u32 {
+                let note = if v < 2 { BASS[c] } else { if v < 4 { TENOR[c] } else { BASS[c] + 12.0 } }
+                let u = Voice { at: c.to_f32() * 4.0, beats: 4.0, note, amp: 0.10, rise: 1.0, fall: 1.2, dark: 300.0, bright: 900.0, sway: 0.004, off: (next_rand(mut seed) - 0.5) * 0.007 }
+                if v % 2 == 0 { sing(mut a, u, seed + 500 + v * 17 + c.to_u32()) } else { sing(mut b, u, seed + 700 + v * 17 + c.to_u32()) }
+            }
+        }
+        mouth(mut a, 0.72)
+        mouth(mut b, 0.74)
+        for i in 0..ROUND {
+            l[i] += a[i] * 4.6
+            r[i] += b[i] * 4.6
+        }
+        let far = skin_hit(48.0, 0.8, 3.0, 0.12, 5)
+        lay(mut l, mut r, far, 0.0, 0.55, -0.4, 1.0)
+        lay(mut l, mut r, far, 15.5, 0.25, 0.5, 1.1)
+        lay(mut l, mut r, far, 16.0, 0.45, 0.4, 0.96)
+        hall(mut l, mut r, 0.55, 4.2, 2400.0)
+        seal(mut l, mut r, 1.0, 0.80)
+    }
+    if kind == M_SOLO {
+        // One reed playing the tune over the water, for when you are nobody.
+        for q in 0..17u64 {
+            let t = TUNE[q]
+            for v in 0..2u32 {
+                let u = Voice { at: t[0], beats: t[1] * 0.96, note: t[2], amp: 0.5, rise: 0.16, fall: 0.34, dark: 420.0, bright: 1500.0, sway: 0.0075, off: (v.to_f32() - 0.5) * 0.0016 }
+                if v == 0 { sing(mut l, u, 11 + q.to_u32()) } else { sing(mut r, u, 11 + q.to_u32()) }
+            }
+        }
+        // Breath and the hollow of the pipe.
+        let (a, b) = (Svf {}, Svf {})
+        let (ga, gb) = (warp(520.0, SLOW), warp(1250.0, SLOW))
+        let (c, d) = (Svf {}, Svf {})
+        for i in 0..ROUND {
+            let (x, y) = (l[i], r[i])
+            l[i] = x * 0.35 + a.band(x, ga, 0.35) * 1.1 + b.band(x, gb, 0.22) * 0.9
+            r[i] = y * 0.35 + c.band(y, ga, 0.35) * 1.1 + d.band(y, gb, 0.22) * 0.9
+        }
+        hall(mut l, mut r, 0.95, 4.6, 3000.0)
+        seal(mut l, mut r, 0.9, 0.70)
+    }
+    if kind == M_PULSE {
+        // Low strings, sixteen strokes a bar. The feet start to move.
+        let S: [f32; 16] = [0.0, 0.0, 12.0, 0.0, 7.0, 0.0, 12.0, 7.0, 0.0, 0.0, 12.0, 0.0, 15.0, 12.0, 7.0, 12.0]
+        let A: [f32; 16] = [1.0, 0.45, 0.62, 0.45, 0.85, 0.45, 0.65, 0.55, 0.95, 0.45, 0.62, 0.45, 0.85, 0.6, 0.6, 0.7]
+        for c in 0..8u64 {
+            for q in 0..16u64 {
+                let step = S[q]
+                // The third of the chord is large on B flat, F, C and A.
+                if step == 15.0 && (c == 1 || c == 2 || c == 3 || c == 6 || c == 7) { step = 16.0 }
+                for v in 0..6u32 {
+                    let note = ROOT[c] + step + (if v < 4 { 0.0 } else { 12.0 })
+                    let u = Voice { at: c.to_f32() * 4.0 + q.to_f32() * 0.25 + 0.006 * next_rand(mut seed), beats: 0.14, note, amp: A[q] * (if v < 4 { 0.42 } else { 0.20 }), rise: 0.012, fall: 0.15, dark: 260.0, bright: 1900.0 * A[q], sway: 0.0, off: (next_rand(mut seed) - 0.5) * 0.008, sink: 5.0 }
+                    if v % 2 == 0 { sing(mut l, u, seed + v) } else { sing(mut r, u, seed + v) }
+                }
+            }
+        }
+        let low = skin_hit(66.0, 1.0, 6.5, 0.30, 21)
+        for c in 0..8u64 {
+            let b = c.to_f32() * 4.0
+            lay(mut l, mut r, low, b, 0.62, -0.15, 1.0)
+            lay(mut l, mut r, low, b + 2.0, 0.42, 0.2, 1.08)
+            if c % 2 == 1 { lay(mut l, mut r, low, b + 3.5, 0.34, 0.1, 1.15) }
+        }
+        hall(mut l, mut r, 0.24, 2.2, 3000.0)
+        seal(mut l, mut r, 1.1, 0.80)
+    }
+    if kind == M_WAR {
+        // War drums: three sizes, several players who never quite agree, and an anvil.
+        let big = skin_hit(56.0, 1.5, 4.8, 1.2, 31)
+        let mid = skin_hit(92.0, 1.2, 8.0, 1.9, 32)
+        let small = skin_hit(165.0, 0.8, 12.0, 2.4, 33)
+        let B: [[f32; 16]; 2] = [[1.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.7, 0.0, 0.9, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0], [1.0, 0.0, 0.0, 0.6, 0.0, 0.0, 0.8, 0.0, 0.9, 0.0, 0.0, 0.0, 0.8, 0.0, 0.9, 0.0]]
+        let C: [[f32; 16]; 2] = [[0.0, 0.0, 0.5, 0.7, 0.0, 0.5, 0.0, 0.6, 0.0, 0.0, 0.6, 0.8, 0.0, 0.7, 0.8, 0.5], [0.0, 0.5, 0.6, 0.0, 0.7, 0.5, 0.0, 0.7, 0.0, 0.5, 0.7, 0.8, 0.0, 0.8, 0.0, 0.9]]
+        let D: [f32; 16] = [0.7, 0.25, 0.4, 0.25, 0.75, 0.25, 0.4, 0.35, 0.65, 0.25, 0.4, 0.3, 0.8, 0.35, 0.45, 0.5]
+        for c in 0..8u64 {
+            for q in 0..16u64 {
+                let b = c.to_f32() * 4.0 + q.to_f32() * 0.25
+                let x = B[c % 2][q]
+                let y = C[c % 2][q]
+                let z = D[q]
+                // The eighth bar is a run up to the first.
+                if c == 7 && q >= 8 {
+                    y = 0.45 + 0.07 * (q - 8).to_f32()
+                    z = y
+                }
+                for p in 0..3u32 {
+                    let late = 0.022 * next_rand(mut seed)
+                    let way = (p.to_f32() - 1.0) * 0.65
+                    if x > 0.0 && p < 2 { lay(mut l, mut r, big, b + late * 0.7, x * 0.60, way * 0.6 + 0.12, 0.96 + 0.07 * next_rand(mut seed)) }
+                    if y > 0.0 { lay(mut l, mut r, mid, b + late, y * 0.40, way, 0.93 + 0.13 * next_rand(mut seed)) }
+                    if p < 2 { lay(mut l, mut r, small, b + late, z * 0.20, 0.75 - 1.5 * p.to_f32(), 0.95 + 0.1 * next_rand(mut seed)) }
+                }
+            }
+        }
+        hall(mut l, mut r, 0.34, 2.6, 3600.0)
+        seal(mut l, mut r, 1.25, 0.88)
+    }
+    if kind == M_HORNS {
+        // The same tune, now on horns in octaves, with trombones under it.
+        for q in 0..17u64 {
+            let t = TUNE[q]
+            for v in 0..8u32 {
+                let note = t[2] - (if v < 4 { 12.0 } else { if v < 7 { 0.0 } else { 24.0 } })
+                let u = Voice { at: t[0] + 0.012 * next_rand(mut seed), beats: t[1] * 0.93, note, amp: if v < 4 { 0.42 } else { 0.30 }, rise: 0.055, fall: 0.22, dark: 240.0, bright: 1750.0, sway: 0.0022, off: (next_rand(mut seed) - 0.5) * 0.006 }
+                if v % 2 == 0 { sing(mut l, u, seed + v) } else { sing(mut r, u, seed + v) }
+            }
+        }
+        for c in 0..8u64 {
+            for v in 0..8u32 {
+                let note = if v < 4 { ROOT[c] } else { if v < 6 { TENOR[c] - 12.0 } else { ALTO[c] - 12.0 } }
+                let u = Voice { at: c.to_f32() * 4.0, beats: 3.7, note, amp: 0.34, rise: 0.07, fall: 0.30, dark: 160.0, bright: 1100.0, sway: 0.001, off: (next_rand(mut seed) - 0.5) * 0.006, sink: 0.35 }
+                if v % 2 == 0 { sing(mut r, u, seed + v) } else { sing(mut l, u, seed + v) }
+            }
+        }
+        hall(mut l, mut r, 0.42, 3.0, 3200.0)
+        seal(mut l, mut r, 1.2, 0.84)
+    }
+    if kind == M_CHOIR {
+        // Everyone. Four parts, and strings high above them.
+        for c in 0..8u64 {
+            for v in 0..20u32 {
+                let part = v / 5
+                let note = match part { 0 => BASS[c], 1 => TENOR[c], 2 => ALTO[c], _ => SOPRANO[c] }
+                let u = Voice { at: c.to_f32() * 4.0 + 0.02 * next_rand(mut seed), beats: 3.9, note, amp: 0.16, rise: 0.16 + 0.10 * next_rand(mut seed), fall: 0.42, dark: 900.0, bright: 4200.0, sway: 0.0062, off: (next_rand(mut seed) - 0.5) * 0.011 }
+                if v % 2 == 0 { sing(mut l, u, seed + v) } else { sing(mut r, u, seed + v) }
+            }
+        }
+        mouth(mut l, 1.0)
+        mouth(mut r, 1.03)
+        for i in 0..ROUND {
+            l[i] *= 1.8
+            r[i] *= 1.8
+        }
+        for q in 0..17u64 {
+            let t = TUNE[q]
+            for v in 0..4u32 {
+                let u = Voice { at: t[0], beats: t[1] * 0.98, note: t[2] + 12.0, amp: 0.085, rise: 0.10, fall: 0.25, dark: 700.0, bright: 1800.0, sway: 0.005, off: (next_rand(mut seed) - 0.5) * 0.008 }
+                if v % 2 == 0 { sing(mut l, u, seed + v) } else { sing(mut r, u, seed + v) }
+            }
+        }
+        hall(mut l, mut r, 0.62, 3.8, 3600.0)
+        seal(mut l, mut r, 1.0, 0.82)
+    }
+    if kind == M_HUNT {
+        // A king lives. A heart, a low roar every other bar, and strings that shiver and climb.
+        let heart = skin_hit(44.0, 0.7, 9.0, 0.10, 61)
+        let tick = skin_hit(620.0, 0.1, 60.0, 0.5, 62)
+        for h in 0..16u64 {
+            let b = h.to_f32() * 2.0
+            lay(mut l, mut r, heart, b, 0.95, 0.0, 1.0)
+            lay(mut l, mut r, heart, b + 0.42, 0.62, 0.0, 1.12)
+        }
+        for q in 0..128u64 { lay(mut l, mut r, tick, q.to_f32() * 0.25, if q % 4 == 2 { 0.055 } else { 0.025 }, if q % 2 == 0 { -0.6 } else { 0.6 }, 1.0) }
+        for c in 0..4u64 {
+            for v in 0..12u32 {
+                let note = match v % 6 { 0 => 26.0f32, 1 => 26.0f32, 2 => 38.0f32, 3 => 38.0f32, 4 => 45.0f32, _ => 39.0f32 }
+                let u = Voice { at: c.to_f32() * 8.0, beats: 3.4, note, amp: if v % 6 == 5 { 0.16 } else { 0.40 }, rise: 0.05, fall: 1.7, dark: 90.0, bright: 1500.0, sway: 0.002, off: (next_rand(mut seed) - 0.5) * 0.012, sink: 0.55 }
+                if v % 2 == 0 { sing(mut l, u, seed + v) } else { sing(mut r, u, seed + v) }
+            }
+        }
+        let H: [f32; 8] = [69.0, 70.0, 69.0, 72.0, 74.0, 74.0, 77.0, 76.0]
+        for c in 0..8u64 {
+            for q in 0..32u64 {
+                for v in 0..2u32 {
+                    let u = Voice { at: c.to_f32() * 4.0 + q.to_f32() * 0.125, beats: 0.06, note: H[c] - (if q % 2 == 1 { 12.0 } else { 0.0 }), amp: 0.11 + 0.010 * c.to_f32(), rise: 0.02, fall: 0.09, dark: 500.0, bright: 1500.0, sway: 0.0, off: (next_rand(mut seed) - 0.5) * 0.01 }
+                    if v == 0 { sing(mut l, u, seed) } else { sing(mut r, u, seed + 9) }
+                }
+            }
+        }
+        for i in 0..ROUND {
+            l[i] = std.f32.tanh(l[i] * 1.1)
+            r[i] = std.f32.tanh(r[i] * 1.1)
+        }
+        hall(mut l, mut r, 0.36, 2.8, 2800.0)
+        seal(mut l, mut r, 1.15, 0.86)
+    }
+    Pair { l, r }
+}
+
+/// The ruins at sunset: small waves on both sides, wind over the water and through the columns. 17 seconds, no seam.
+fn place() -> Pair {
+    let n: u64 = 408000
+    let over: u64 = 48000
+    let out = [Vec.filled<f32>(n, 0.0), Vec.filled<f32>(n, 0.0)]
+    for side in 0..2u64 {
+        let seed: u32 = 4001 + side.to_u32() * 977
+        let v = Vec.filled<f32>(n + over, 0.0)
+        let (lo, lo2, hi, rum) = (0.0f32, 0.0f32, 0.0f32, 0.0f32)
+        let (a, b, w1, w2) = (Svf {}, Svf {}, Svf {}, Svf {})
+        // Waves: each comes in, breaks softly and runs back.
+        let (age, size, pace) = (0.0f32, 0.5f32, 0.4f32)
+        let (e, gust, ga, gb, wash) = (0.0f32, 0.0f32, 0.1f32, 0.1f32, 0.1f32)
+        let off = side.to_f32() * 0.37
+        let (g1, g2) = (warp(146.83 * 2.0, SLOW), warp(220.0 * 2.0, SLOW))
+        for i in 0..n + over {
+            if i % 32 == 0 {
+                let t = i.to_f32() / SLOW
+                age += 32.0 / SLOW * pace
+                if age > 1.0 { age = 0.0
+                    size = 0.35 + 0.65 * next_rand(mut seed)
+                    pace = 0.24 + 0.16 * next_rand(mut seed) }
+                e = size * (if age < 0.35 { smooth(0.0, 0.35, age) } else { std.f32.exp(-(age - 0.35) * 5.0) * smooth(1.0, 0.85, age) })
+                gust = 0.5 + 0.28 * tone(t * 0.071 + off) + 0.22 * tone(t * 0.173 + off * 2.0)
+                ga = warp(260.0 + 420.0 * gust, SLOW)
+                gb = warp(620.0 + 700.0 * gust, SLOW)
+                wash = 0.05 + 0.30 * e
+            }
+            let w = next_rand(mut seed) * 2.0 - 1.0
+            lo += (w - lo) * wash
+            lo2 += (lo - lo2) * 0.02
+            rum += (w - rum) * 0.004
+            hi = a.band(w, ga, 0.35) * 0.55 + b.band(w, gb, 0.30) * 0.22
+            // Columns hum a little when the wind is up: D and A, hardly there.
+            let hum = (w1.band(w, g1, 0.012) * 0.9 + w2.band(w, g2, 0.012) * 0.6) * maxf(0.0, gust - 0.45)
+            v[i] = (lo - lo2) * e * 1.25 + hi * gust * gust * 0.9 + rum * 1.6 + hum * 1.3
+        }
+        for i in 0..n {
+            let x = v[i]
+            if i < over { let u = i.to_f32() / over.to_f32()
+                let (s, c) = std.f32.sin_cos(u * std.f32.PI * 0.5)
+                x = x * s + v[n + i] * c }
+            out[side][i] = x
+        }
+    }
+    let (l, r) = (out[0].clone(), out[1].clone())
+    seal(mut l, mut r, 0.8, 0.70)
+    Pair { l, r }
+}
+
+/// The echo of the place itself, as one clap would sound: columns first, then the hills across the water.
+pub fn echo() -> Pair {
+    let n: u64 = 86400
+    let l = Vec.filled<f32>(n, 0.0)
+    let r = Vec.filled<f32>(n, 0.0)
+    let seed: u32 = 5
+    let (a, b) = (0.0f32, 0.0f32)
+    for i in 0..n {
+        let t = i.to_f32() / RATE
+        let k = 0.05 + 0.60 * std.f32.exp(-t * 2.4)
+        let e = smooth(0.012, 0.09, t) * (std.f32.exp(-t * 3.1) + 0.7 * std.f32.exp(-t * 11.0)) * smooth(2.7, 2.2, t)
+        a += (next_rand(mut seed) * 2.0 - 1.0 - a) * k
+        b += (next_rand(mut seed) * 2.0 - 1.0 - b) * k
+        l[i] = a * e
+        r[i] = b * e
+    }
+    let T: [f32; 10] = [0.019, 0.027, 0.041, 0.053, 0.071, 0.089, 0.118, 0.146, 0.205, 0.290]
+    for q in 0..10u64 {
+        let g = 2.6 / (1.0 + 9.0 * T[q])
+        for j in 0..26u64 {
+            let x = g * (1.0 - j.to_f32() / 26.0) * (next_rand(mut seed) * 2.0 - 1.0)
+            let i = (T[q] * RATE).to_u64() + j
+            if q % 2 == 0 { l[i] += x
+                r[i + 14] += x * 0.45 } else { r[i] += x
+                l[i + 14] += x * 0.45 }
+        }
+    }
+    let sq: f32 = 0.0
+    for i in 0..n { sq += l[i] * l[i] + r[i] * r[i] }
+    let g = 1.0 / std.f32.sqrt(sq * 0.5)
+    for i in 0..n {
+        l[i] *= g
+        r[i] *= g
+    }
+    Pair { l, r }
+}

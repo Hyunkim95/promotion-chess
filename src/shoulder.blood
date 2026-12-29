@@ -1,0 +1,44 @@
+/// Over the shoulder: where the second camera sits, and what it looks at.
+namespace body
+
+/// How much of the way from a to b is free of cover and columns, in metres.
+fn G.free_run(g: G, a: V3, b: V3) -> f32 {
+    let q = b.sub(a)
+    let long = q.length()
+    if long < 0.01 { return 0.0 }
+    let d = q.scale(1.0 / long)
+    let s: f32 = 0.0
+    while s < long {
+        let p = a.madd(d, s + 0.15)
+        if std.f32.abs(p.x) > HALF + 2.4 || std.f32.abs(p.z) > HALF + 2.4 || p.y < 0.35 { return s }
+        for w in g.blocks {
+            if w.up > 0.2 && p.y < 2.1 * w.up + 0.30 && std.f32.abs(p.x - w.c.x) < 1.5 && std.f32.abs(p.z - w.c.z) < 1.5 { return s }
+        }
+        s += 0.15
+    }
+    long
+}
+
+/// Behind and above the right shoulder of a man at p. It looks at the very point his own eyes would, so that the middle of the picture stays where the blow goes.
+fn G.shoulder(mut g: G, p: V3, yaw: f32, pitch: f32, kind: u32, dt: f32) -> (V3, f32, f32) {
+    let k = kind.to_u64()
+    let (sy, cy) = std.f32.sin_cos(yaw)
+    let (sp, cp) = std.f32.sin_cos(pitch)
+    let look = v3(sy * cp, sp, -cy * cp)
+    let head = p.add(v3(0.0, height(kind) * 0.80 + 0.65, 0.0))
+    let out = head.add(v3(cy, 0.0, sy).scale(1.15))
+    let side = head.madd(v3(cy, 0.0, sy), maxf(0.0, minf(1.15, g.free_run(head, out))))
+    // Never so far up or down that the board is lost.
+    let tilt = clamp(pitch, -0.75, 0.35)
+    let (st, ct) = std.f32.sin_cos(tilt)
+    let far = 2.7 + height(kind) * 0.50
+    let back = side.madd(v3(sy * ct, st, -cy * ct), -far)
+    let run = g.free_run(side, back)
+    // In at once when something is in the way, out again without a jerk.
+    g.arm = if run < g.arm { run } else { ease(g.arm, run, 5.0, dt) }
+    let eye = side.madd(v3(sy * ct, st, -cy * ct), -g.arm)
+    let reach: f32 = if kind == PAWN || kind == KING { 6.0 } else { 12.0 }
+    let d = if pitch < -0.02 { minf(EYE[k] / -sp, reach) } else { reach }
+    let q = p.add(v3(0.0, EYE[k], 0.0)).madd(look, d).sub(eye)
+    (eye, std.f32.atan2(q.x, -q.z), std.f32.atan2(q.y, maxf(0.1, hyp(q.x, q.z))))
+}

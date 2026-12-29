@@ -52,7 +52,7 @@ export function makeGame({ gl, module, onText, audio }) {
     // A slip in laying out words must not stop the game.
     js_text(slot, p, n) { const s = S(p, n); try { onText(slot, s); } catch (e) { console.error(e); } },
     js_sample(i, p, n, rate) { audio && audio.sample(i, F(p, n).slice(), rate); },
-    js_play(i, gain, rate, pan) { audio && audio.play(i, gain, rate, pan); },
+    js_play(i, gain, rate, pan, far) { audio && audio.play(i, gain, rate, pan, far); },
   };
   ex = new WebAssembly.Instance(module, { env }).exports; mem = ex.memory; ex.__wasm_call_ctors && ex.__wasm_call_ctors();
   const h = ex.bc_new();

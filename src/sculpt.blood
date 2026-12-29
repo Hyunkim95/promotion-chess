@@ -321,7 +321,7 @@ pub fn Sculptor.shard(s: Sculptor, kind: u32, n: u64) -> Shape {
     let up = height(kind) * 0.2 + 0.25
     let lo = v3(-r, maxf(c.y - up, -0.08), -r)
     let hi = v3(r, minf(c.y + up, height(kind)), r)
-    skin(lo, hi, 0.08, { p => {
+    let s0 = skin(lo, hi, 0.08, { p => {
         let d = maxf(maxf(s.piece(kind, p), -p.y), maxf(lo.y + 0.08 - p.y, p.y - hi.y + 0.08))
         let own = p.sub(c)
         let a = own.dot(own)
@@ -334,4 +334,11 @@ pub fn Sculptor.shard(s: Sculptor, kind: u32, n: u64) -> Shape {
         }
         d
     } }, { p => maxf(s.piece(kind, p), -p.y) })
+    // Measured from its own seed, so that it turns about itself and sits exactly where it came from.
+    for k in 0..s0.v.len() / 8 {
+        s0.v[k * 8] -= c.x
+        s0.v[k * 8 + 1] -= c.y
+        s0.v[k * 8 + 2] -= c.z
+    }
+    s0
 }
